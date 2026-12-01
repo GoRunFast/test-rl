@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <!-- user-scalable=no: pinch must never scale the app chrome; the book has its own isolated zoom (Reader bar / Settings) -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="ReadLigero">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  
+  <!-- Browser and Android status bar color matching the icon background -->
+  
+  <title>ReadLigero</title>
+  <!-- System bars (status / navigation) follow the system light/dark scheme until the app theme is applied; app.js then keeps
+       these two tags equal to the page background, so the bars blend in instead of showing the icon colour -->
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
+  <meta name="color-scheme" content="light dark">
+  <link id="manifestLink" rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="style.css">
+
+  <!-- Favicons for desktop and mobile browser tabs -->
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32x32.png">
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+
+  <!-- Home screen icon for iOS devices (180x180 required) -->
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+</head>
+<body>
+
+
+<!-- ===================== BOOKSHELF ===================== -->
+<div id="tab-library" class="view">
+  <div class="view-head">
+    <h2 class="title" data-i18n="bookshelf">Bookshelf</h2>
+    <div class="view-toggle">
+      <button class="vt-btn" data-view="large" title="Large grid" aria-label="Large grid">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+      </button>
+      <button class="vt-btn" data-view="list" title="List" aria-label="List">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="filter-bar">
+    <div class="filter-tabs">
+      <button class="ftab ftab-active" data-filter="all" title="All books" aria-label="All books">
+        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-library">
+          <path d="m16 6 4 14" />
+          <path d="M12 6v14" />
+          <path d="M8 8v12" />
+          <path d="M4 4v16" />
+        </svg>
+      </button>
+      <button class="ftab" data-filter="fav" title="Favorites" aria-label="Favorites">
+        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-book-star">
+          <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20" />
+          <polygon points="12 6.5 13.2 9 16 9.4 14 11.3 14.5 14 12 12.7 9.5 14 10 11.3 8 9.4 10.8 9 12 6.5" />
+        </svg>
+      </button>
+    </div>
+    <button id="sortBtn" class="sort-btn" title="Sort">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 6h18M6 12h12M10 18h4"></path>
+      </svg>
+      <span id="sortLabel">Added</span>
+      <span id="sortDir">↓</span>
+    </button>
+  </div>
+
+  <div id="booksGrid" class="grid grid-large"></div>
+  <div id="emptyLib" class="empty" data-i18n="emptyLibrary">Library is empty. Tap the add-book button to add a book.</div>
+
+  <!-- FAB: add book -->
+  <button id="addBookBtn" class="fab" title="Add book" aria-label="Add book" disabled>
+    <svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-book-plus">
+      <path d="M12 22H5.5a1 1 0 0 1 0-5H12" />
+      <path d="M3 19.5v-15A2.5 2.5 0 0 1 5.5 2H18a1 1 0 0 1 1 1v9" />
+      <path d="M18 15v6" />
+      <path d="M15 18h6" />
+    </svg>
+  </button>
+  <input id="fileInput" type="file" accept=".pdf,.epub,.fb2,.txt" multiple hidden>
+</div>
+
+<!-- ===================== READ ===================== -->
+<div id="tab-read" class="view" hidden>
+  <div id="noOpenBook" class="empty" style="padding-top:80px">
+    <p data-i18n="noBookOpen">No book open.</p>
+    <p style="font-size:13px" data-i18n="chooseFromLibrary">Choose a book from the Bookshelf.</p>
+  </div>
+  <div id="readerRoot" class="reader-root" hidden>
+    <div id="rtb" class="rtb">
+      <button class="tbtn" id="backBtn" aria-label="Back">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      </button>
+      <span id="rtitle" class="rtitle">…</span>
+      <div style="display:flex;gap:2px">
+        <button class="tbtn" id="qbarBtn" aria-label="Display settings" aria-expanded="false" aria-controls="qbarPanel" title="Display settings">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+        </button>
+        <button class="tbtn" id="bmListBtn" aria-label="Bookmarks list" title="Bookmarks list">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg>
+        </button>
+        <button class="tbtn" id="bmBtn" aria-label="Add bookmark" title="Add bookmark">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+        </button>
+      </div>
+    </div>
+    <div id="rbody" class="rbody">
+      <!-- #bookStage is the ONLY element that zoom / horizontal position act on; toolbars and tab bar stay at 100% -->
+      <div id="bookStage" class="book-stage">
+        <div id="pdfWrap" class="pdf-wrap" hidden></div>
+        <div id="epubWrap" class="epub-wrap" hidden></div>
+        <div id="textWrap" class="text-wrap" hidden></div>
+      </div>
+      <div id="readerLoading" class="reader-msg" hidden><div class="spinner"></div><span data-i18n="loading">Loading…</span></div>
+      <div id="readerError" class="reader-msg" hidden>
+        <p id="readerErrorMsg" class="reader-msg-text"></p>
+        <div style="display:flex;gap:8px">
+          <button id="retryBtn" class="btn accent" type="button" data-i18n="retry">Retry</button>
+          <button id="errBackBtn" class="btn" type="button" data-i18n="back">Back</button>
+        </div>
+      </div>
+    </div>
+    <div class="rprogress"><span id="rprog"></span></div>
+
+    <div id="qbar" class="qbar" data-open="false">
+      <div id="qbarPanel" class="qbar-panel" role="region" aria-label="Book display settings" hidden>
+        <div class="qrow qlang">
+          <label class="qlabel" for="bookLang" data-i18n="bookLanguage">Book language</label>
+          <select id="bookLang" class="inp qselect" aria-label="Language of this book (source language)"></select>
+        </div>
+        <div class="qrow">
+          <button type="button" class="qbtn qscreen" data-disp-screen="toggle" aria-pressed="false" aria-label="Fullscreen / windowed mode" title="Fullscreen / windowed">
+            <svg class="ic-full" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+            <svg class="ic-win" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>
+          </button>
+          <span class="qsep" aria-hidden="true"></span>
+          <div class="qgroup" role="group" aria-label="Screen orientation">
+            <button type="button" class="qbtn" data-disp-orient="0" aria-pressed="false" aria-label="Portrait (0°)" title="Portrait (0°)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(0 12 12)"><rect x="7" y="2" width="10" height="20" rx="2"/><circle cx="12" cy="5" r="0.9" fill="currentColor" stroke="none"/><line x1="10" y1="19" x2="14" y2="19" stroke-width="2.6"/></g></svg></button>
+            <button type="button" class="qbtn" data-disp-orient="180" aria-pressed="false" aria-label="Portrait, upside down (180°)" title="Portrait, upside down (180°)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(180 12 12)"><rect x="7" y="2" width="10" height="20" rx="2"/><circle cx="12" cy="5" r="0.9" fill="currentColor" stroke="none"/><line x1="10" y1="19" x2="14" y2="19" stroke-width="2.6"/></g></svg></button>
+            <button type="button" class="qbtn" data-disp-orient="90" aria-pressed="false" aria-label="Landscape, device turned left (90°)" title="Landscape, device turned left (90°)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(-90 12 12)"><rect x="7" y="2" width="10" height="20" rx="2"/><circle cx="12" cy="5" r="0.9" fill="currentColor" stroke="none"/><line x1="10" y1="19" x2="14" y2="19" stroke-width="2.6"/></g></svg></button>
+            <button type="button" class="qbtn" data-disp-orient="270" aria-pressed="false" aria-label="Landscape, device turned right (270°)" title="Landscape, device turned right (270°)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(90 12 12)"><rect x="7" y="2" width="10" height="20" rx="2"/><circle cx="12" cy="5" r="0.9" fill="currentColor" stroke="none"/><line x1="10" y1="19" x2="14" y2="19" stroke-width="2.6"/></g></svg></button>
+          </div>
+          <span class="qsep" aria-hidden="true"></span>
+          <button type="button" class="qbtn qlock" data-disp-lock aria-pressed="false" aria-label="Lock view (freeze zoom and position)" title="Lock view">
+            <svg class="ic-unlocked" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/></svg>
+            <svg class="ic-locked" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+          </button>
+        </div>
+        <div class="qrow qslider">
+          <svg class="qicon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+          <input type="range" data-disp="bookZoom" min="0.5" max="4" step="0.01" aria-label="Book zoom">
+          <span class="qval" data-disp-val="bookZoom">100%</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="selPopup" class="sel-popup" hidden>
+      <button class="sel-btn" data-action="internal" title="Internal dictionary">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      </button>
+      <button class="sel-btn" data-action="external" title="External dictionary">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+      </button>
+      <button class="sel-btn" data-action="translator" title="Translator">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14h6"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
+      </button>
+      <button class="sel-btn" data-action="add" title="Add to vocabulary">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button class="sel-btn" data-action="copy" title="Copy">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+      </button>
+      <button class="sel-btn" data-action="share" title="Share">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/></svg>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== QUIZ ===================== -->
+<div id="tab-quiz" class="view" hidden>
+  <div id="quizHome">
+    <div class="view-head">
+      <h2 class="title" data-i18n="quiz">Quiz</h2>
+      <button id="addWordBtn" class="btn accent" data-i18n="addWord">+ Word</button>
+    </div>
+
+    <!-- Flashcard side configuration: left = front, right = back -->
+    <div id="cardSides" class="card">
+      <div class="set-label" data-i18n="cardSides">Card sides</div>
+      <div class="sides-grid">
+        <div class="side-col">
+          <div class="side-head" data-i18n="cardFront">Front</div>
+          <div id="sideFront"></div>
+        </div>
+        <div class="side-col">
+          <div class="side-head" data-i18n="cardBack">Back</div>
+          <div id="sideBack"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="wordsCard" class="card" style="margin-top:12px">
+      <div class="words-head">
+        <span id="wordsHeadCount" class="words-count"></span>
+        <div class="chips">
+          <button id="wordsAll" class="chip" type="button" data-i18n="selectAll">Select all</button>
+          <button id="wordsNone" class="chip" type="button" data-i18n="deselectAll">Deselect all</button>
+        </div>
+      </div>
+      <div id="wordsList"></div>
+      <div id="emptyWords" class="empty" style="padding:40px 16px" data-i18n="emptyWords">Add words to review.</div>
+    </div>
+
+    <div id="quizStats" class="card quiz-stats" style="margin-top:12px">
+      <div class="stat-grid">
+        <div class="stat"><strong id="statDue">0</strong><span data-i18n="dueWords">Due</span></div>
+        <div class="stat"><strong id="statNew">0</strong><span data-i18n="statNew">New</span></div>
+        <div class="stat"><strong id="statLearning">0</strong><span data-i18n="statLearning">Learning</span></div>
+        <div class="stat"><strong id="statTotal">0</strong><span data-i18n="words">Words</span></div>
+      </div>
+      <div class="set-row" style="border-bottom:none;padding-bottom:0">
+        <span data-i18n="newPerSession">New words per session</span>
+        <div class="stepper" data-stepper="newPerSession" role="group" aria-label="New words per session"><button type="button" data-step="-1" aria-label="Decrease">−</button><output class="stepper-val"></output><button type="button" data-step="1" aria-label="Increase">+</button></div>
+      </div>
+      <div id="quizHint" class="quiz-hint" hidden></div>
+    </div>
+
+    <!-- Bottom toolbar, fixed directly above the tab bar -->
+    <div class="toolbar quiz-toolbar">
+      <div id="bookMenu" class="book-menu" hidden>
+        <div class="menu-head">
+          <button id="booksAll" class="chip" type="button" data-i18n="selectAll">Select all</button>
+          <button id="booksNone" class="chip" type="button" data-i18n="deselectAll">Deselect all</button>
+        </div>
+        <div id="bookMenuList"></div>
+      </div>
+      <button id="bookSelBtn" class="btn" type="button" title="Select books">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 6 4 14"/><path d="M12 6v14"/><path d="M8 8v12"/><path d="M4 4v16"/></svg>
+        <span id="bookSelLabel">Books</span>
+      </button>
+      <button id="startQuizBtn" class="btn accent" type="button" disabled data-i18n="start">Start</button>
+      <button id="wordSortBtn" class="sort-btn" type="button" title="Sort words">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M6 12h12M10 18h4"></path></svg>
+        <span id="wordSortLabel">Added</span>
+        <span id="wordSortDir">↓</span>
+      </button>
+    </div>
+  </div>
+
+  <div id="quizSession" hidden>
+    <div class="quiz-head">
+      <button class="tbtn" id="quitQuiz" title="Quit">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+      <div class="quiz-progress"><div id="quizProgressText" class="quiz-progress-text">1 / 1</div><div class="quiz-bar"><span id="quizBar"></span></div></div>
+      <div style="width:40px"></div>
+    </div>
+    <div id="quizBody" class="quiz-body"></div>
+    <div id="quizFooter" class="quiz-footer"></div>
+  </div>
+</div>
+
+<!-- ===================== SETTINGS ===================== -->
+<div id="tab-settings" class="view" hidden>
+  <div class="view-head">
+    <h2 class="title" data-i18n="settings">Settings</h2>
+  </div>
+
+  <div class="card">
+    <div class="set-block">
+      <div class="set-label" data-i18n="language">Interface language</div>
+      <select id="setLang" class="inp"></select>
+      <div class="set-label" data-i18n="nativeLanguage" style="margin-top:14px">Native language</div>
+      <select id="setNative" class="inp"></select>
+      <div class="hint" data-i18n="nativeHint">Translations (external translators and dictionaries) go into this language. Set the language of each book in the reader: display settings → Book language.</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:12px">
+    <div class="set-block">
+      <div class="set-label" data-i18n="fontSettings">Font settings</div>
+      <div class="set-row">
+        <span data-i18n="fontSize">Size</span>
+        <div class="chips fs-ctrl">
+          <button class="chip" id="fsMinus">A−</button>
+          <span id="fsVal" class="fs-val">18</span>
+          <button class="chip" id="fsPlus">A+</button>
+        </div>
+      </div>
+      <div class="set-row">
+        <span data-i18n="align">Align</span>
+        <select id="setAlign" class="inp" style="width:auto">
+          <option value="left" data-i18n="alignLeft">Left</option>
+          <option value="justify" data-i18n="alignJustify">Justify</option>
+          <option value="center" data-i18n="alignCenter">Center</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <span data-i18n="lineHeight">Line spacing</span>
+        <input id="setLineHeight" type="range" min="1.2" max="2.4" step="0.1" style="flex:1;max-width:200px">
+        <span id="lhVal" style="min-width:32px;text-align:right">1.6</span>
+      </div>
+      <div class="set-row">
+        <span data-i18n="longPress">Long-Press Duration (ms)</span>
+        <input id="setLongPress" type="range" min="200" max="1500" step="50" style="flex:1;max-width:200px">
+        <span id="lpVal" style="min-width:42px;text-align:right">500</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:12px">
+    <div class="set-block">
+      <div class="set-label" data-i18n="readingMode">Reading mode</div>
+      <div class="chips">
+        <button class="chip" data-mode="page" data-i18n="modePage">Page</button>
+        <button class="chip" data-mode="scroll" data-i18n="modeScroll">Scroll</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:12px">
+    <div class="set-block">
+      <div class="set-label" data-i18n="theme">Theme</div>
+      <div class="chips">
+        <button class="chip" data-theme="light" data-i18n="themeLight">Light</button>
+        <button class="chip" data-theme="sepia" data-i18n="themeSepia">Sepia</button>
+        <button class="chip" data-theme="dark" data-i18n="themeDark">Dark</button>
+        <button class="chip" data-theme="amoled" data-i18n="themeAmoled">AMOLED</button>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- Vocabulary highlighting + interlinear gloss -->
+  <div class="card" style="margin-top:12px">
+    <div class="set-block">
+      <div class="set-label" data-i18n="vocabHighlight">Vocabulary highlighting</div>
+      <div class="set-row"><span data-i18n="glossShow">Translation above saved words</span><button type="button" role="switch" class="switch" id="glossOn" data-switch="glossOn" aria-checked="true" aria-label="Show translation above saved words"><span class="switch-knob"></span></button></div>
+      <div class="set-row"><span data-i18n="hlVocabSwitch">Highlight words added to vocabulary</span><button type="button" role="switch" class="switch" data-switch="hlVocab" aria-checked="false" aria-label="Highlight words added to vocabulary"><span class="switch-knob"></span></button></div>
+      <div class="set-row"><span data-i18n="hlLookSwitch">Highlight looked-up words (not in vocabulary)</span><button type="button" role="switch" class="switch" data-switch="hlLook" aria-checked="false" aria-label="Highlight looked-up words"><span class="switch-knob"></span></button></div>
+      <div class="set-row"><span data-i18n="glossSize">Translation font size</span>
+        <div class="stepper" data-stepper="glossSize" role="group" aria-label="Translation font size"><button type="button" data-step="-1" aria-label="Decrease">−</button><output class="stepper-val"></output><button type="button" data-step="1" aria-label="Increase">+</button></div></div>
+      <div class="set-row"><span data-i18n="glossColor">Translation color</span><div class="colorsel" data-colorsel="glossColor"></div></div>
+      <div class="set-row"><span data-i18n="lookColor">Looked-up words highlight</span><div class="colorsel" data-colorsel="lookColor"></div></div>
+      <div class="set-row"><span data-i18n="vocabColor">Learning list highlight</span><div class="colorsel" data-colorsel="vocabColor"></div></div>
+    </div>
+  </div>
+
+  <!-- Global book display defaults (same state as the Reader's bottom bar) -->
+  <div class="card" style="margin-top:12px">
+    <div class="set-block">
+      <div class="set-label" data-i18n="bookDisplay">Book display</div>
+      <div class="set-row"><span data-i18n="screenMode">Screen mode</span>
+        <div class="chips">
+          <button type="button" class="chip" data-disp-screen="windowed" aria-pressed="false" data-i18n="windowed">Windowed</button>
+          <button type="button" class="chip" data-disp-screen="fullscreen" aria-pressed="false" data-i18n="fullscreen">Fullscreen</button>
+        </div></div>
+      <div class="set-row set-col"><label for="menuTapMode">Reader menu toggle area</label>
+        <select id="menuTapMode" class="inp">
+          <option value="center">Tap the center (default)</option>
+          <option value="edges">Tap the top or bottom</option>
+        </select>
+      </div>
+      <div class="set-row set-col"><span data-i18n="orientation">Screen orientation</span>
+        <div class="chips">
+          <button type="button" class="chip" data-disp-orient="auto" aria-pressed="false" data-i18n="orientAuto">Auto</button>
+          <button type="button" class="chip chip-ico" data-disp-orient="0" aria-pressed="false" aria-label="Portrait (0°)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(0 12 12)"><rect x="7" y="2" width="10" height="20" rx="2"/><circle cx="12" cy="5" r="0.9" fill="currentColor" stroke="none"/><line x1="10" y1="19" x2="14" y2="19" stroke-width="2.6"/></g></svg></button><button type="button" class="chip chip-ico" data-disp-orient="180" aria-pressed="false" aria-label="Portrait, upside down (180°)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(180 12 12)"><rect x="7" y="2" width="10" height="20" rx="2"/><circle cx="12" cy="5" r="0.9" fill="currentColor" stroke="none"/><line x1="10" y1="19" x2="14" y2="19" stroke-width="2.6"/></g></svg></button><button type="button" class="chip chip-ico" data-disp-orient="90" aria-pressed="false" aria-label="Landscape, device turned left (90°)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(-90 12 12)"><rect x="7" y="2" width="10" height="20" rx="2"/><circle cx="12" cy="5" r="0.9" fill="currentColor" stroke="none"/><line x1="10" y1="19" x2="14" y2="19" stroke-width="2.6"/></g></svg></button><button type="button" class="chip chip-ico" data-disp-orient="270" aria-pressed="false" aria-label="Landscape, device turned right (270°)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(90 12 12)"><rect x="7" y="2" width="10" height="20" rx="2"/><circle cx="12" cy="5" r="0.9" fill="currentColor" stroke="none"/><line x1="10" y1="19" x2="14" y2="19" stroke-width="2.6"/></g></svg></button>
+        </div></div>
+      <div class="set-row"><span data-i18n="bookZoom">Book zoom</span>
+        <div class="set-slider"><input type="range" data-disp="bookZoom" min="0.5" max="4" step="0.01" aria-label="Book zoom"><span class="qval" data-disp-val="bookZoom">100%</span><button type="button" class="chip" data-disp-reset="bookZoom" aria-label="Reset zoom">↺</button></div></div>
+      <div class="set-row"><span data-i18n="lockView">Lock view</span>
+        <button type="button" role="switch" class="switch" data-disp-lock aria-checked="false" aria-pressed="false" aria-label="Lock view"><span class="switch-knob"></span></button></div>
+    </div>
+  </div>
+
+
+  <div class="card" style="margin-top:12px">
+    <div class="set-block">
+      <div class="set-label" data-i18n="sysTitle">Reading &amp; system</div>
+      <div class="set-row"><span data-i18n="keepAwake">Keep the screen awake while reading</span><button type="button" role="switch" class="switch" data-switch="keepAwake" aria-checked="false" aria-label="Keep the screen awake while reading"><span class="switch-knob"></span></button></div>
+      <div class="set-row"><span data-i18n="keepAlive">Keep the app alive in the background</span><button type="button" role="switch" class="switch" data-switch="keepAlive" aria-checked="false" aria-label="Keep the app alive in the background"><span class="switch-knob"></span></button></div>
+      <div class="hint" data-i18n="keepAliveHint">Holds a background lock while a book is open and reopens the book if the system closed the app. The OS can still end the app when memory is short; position and progress are saved continuously.</div>
+      <div class="set-row"><span data-i18n="floatApps">Open dictionary / translator apps in a floating or split-screen window</span><button type="button" role="switch" class="switch" data-switch="floatApps" aria-checked="false" aria-label="Open external apps in a floating window"><span class="switch-knob"></span></button></div>
+      <div class="hint" data-i18n="floatHint">Android only, best effort: asks for a window next to the reader. Not every phone, app or Chrome version allows it. Translator apps open from the share sheet.</div>
+      <div class="set-row"><span data-i18n="immersiveInstall">Hide the system bars when the installed app starts</span><button type="button" role="switch" class="switch" data-switch="immersiveInstall" aria-checked="false" aria-label="Hide the system bars when the installed app starts"><span class="switch-knob"></span></button></div>
+      <div class="hint" data-i18n="immersiveHint">Avoids the browser’s “viewing full screen” banner. Takes effect after the app is reinstalled / updated by the browser. In this mode the Fullscreen / Windowed switch has no effect.</div>
+      <div id="powerHint" class="hint"></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:12px">
+    <div class="set-block">
+      <div class="set-label" data-i18n="backupTitle">Backup &amp; storage</div>
+      <div class="set-row"><span data-i18n="offlineStatus">Offline mode</span><span id="offlineStatus" class="muted">checking…</span></div>
+      <div class="set-row"><span data-i18n="storageInfo">Storage</span><span id="persistStatus" class="muted">checking…</span></div>
+      <div class="set-row"><span data-i18n="storageUsed">Used</span><span id="storageUsage" class="muted">—</span></div>
+      <div class="chips" style="margin-top:10px">
+        <button type="button" class="btn" id="offlineBtn" data-i18n="offlineCheck">Check offline files</button>
+        <button type="button" class="btn" id="persistBtn" data-i18n="persistRequest">Protect my data</button>
+        <button type="button" class="btn" id="exportBtn" data-i18n="exportBackup">Export backup</button>
+        <button type="button" class="btn" id="importBtn" data-i18n="importBackup">Import backup</button>
+      </div>
+      <input id="importFile" type="file" hidden>
+      <div class="hint" data-i18n="backupHint">The backup is a JSON file with your vocabulary, reading progress, bookmarks and settings. Dictionaries are not included: re-import the original file.</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:12px">
+    <div class="set-block">
+      <div class="set-label" data-i18n="studyLanguages">Study languages</div>
+      <div id="langList"></div>
+      <button class="btn accent" id="addLanguageBtn" style="margin-top:12px" data-i18n="addLanguage">+ Add language</button>
+    </div>
+  </div>
+
+</div>
+
+<!-- ===================== BOOK DICTIONARY VIEW ===================== -->
+<div id="tab-dict" class="view" hidden>
+  <div class="view-head">
+    <button class="tbtn" id="dictBackBtn" aria-label="Back">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+    </button>
+    <h2 class="title" style="margin:0;flex:1;font-size:18px" id="dictTitle">Book dictionary</h2>
+    <button class="btn accent" id="exportTsvBtn" title="Export .tsv" style="padding:8px 12px">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      <span>TSV</span>
+    </button>
+  </div>
+
+  <div id="dictList" class="card">
+    <div id="emptyDict" class="empty" style="padding:30px 16px" data-i18n="emptyWords">Add words to review.</div>
+  </div>
+</div>
+
+<!-- ===================== LANGUAGE MODAL ===================== -->
+<div id="langModal" class="modal" hidden onclick="if(event.target===this) window.__closeLangModal()">
+  <div class="modal-box" onclick="event.stopPropagation()">
+    <h3 style="margin:0 0 12px" data-i18n="newLanguage">New language</h3>
+    <label class="lbl" for="lCode" data-i18n="languageName">Language</label>
+    <select id="lCode" class="inp"></select>
+    <label class="lbl" for="lDict" data-i18n="internalDictionary">Internal dictionary</label>
+    <input id="lDict" type="file" class="inp">
+    <div class="hint" data-i18n="dictFormatsHint">WikDict or FreeDict (StarDict: .zip, .tar.xz) or a local .tsv: Word&lt;TAB&gt;Transcription&lt;TAB&gt;Translation</div>
+    <div id="lDictInfo" class="hint"></div>
+    <div id="lDictProg" class="prog" hidden><div class="prog-bar"><span id="lDictBar"></span></div><div id="lDictTxt" class="prog-txt"></div></div>
+    <label class="lbl" for="lExtDictSel" data-i18n="externalDict">External dictionary</label>
+    <select id="lExtDictSel" class="inp"></select>
+    <input id="lExtDict" class="inp ext-custom" placeholder="myapp://lookup?q={word}" autocomplete="off" hidden>
+    <label class="lbl" for="lExtTransSel" data-i18n="externalTranslator">External translator</label>
+    <select id="lExtTransSel" class="inp"></select>
+    <input id="lExtTrans" class="inp ext-custom" placeholder="https://translate.example.com/?q={text}" autocomplete="off" hidden>
+    <div class="hint" data-i18n="placeholderHint">Placeholders: {word} or {text}, {from}, {to}</div>
+    <div style="display:flex;gap:8px;margin-top:16px">
+      <button id="langSave" class="btn accent" style="flex:1" type="button" data-i18n="save">Save</button>
+      <button id="langCancel" class="btn" style="flex:1" type="button"
+        onclick="window.__closeLangModal()" data-i18n="cancel">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== LOCAL DICTIONARY BOTTOM SHEET ===================== -->
+<div id="dictSheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="dsWord">
+  <div class="sheet-backdrop" id="dsBackdrop"></div>
+  <div class="sheet-panel" id="dsPanel" tabindex="-1">
+    <div class="sheet-grab" id="dsGrab" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <div class="ds-title"><div id="dsWord" class="ds-word"></div><div id="dsIpa" class="ds-ipa"></div></div>
+      <button type="button" class="tbtn" id="dsClose" aria-label="Close"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div id="dsBody" class="ds-body"></div>
+    <div class="sheet-actions"><button type="button" id="dsAdd" class="btn accent" data-i18n="addToVocab">Add to vocabulary</button></div>
+  </div>
+</div>
+
+<!-- ===================== BOOKMARKS LIST SHEET ===================== -->
+<div id="bmSheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="bmTitle">
+  <div class="sheet-backdrop" id="bmBackdrop"></div>
+  <div class="sheet-panel" tabindex="-1">
+    <div class="sheet-grab" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <div class="ds-title"><div id="bmTitle" class="ds-word" style="font-size:20px"><span data-i18n="bookmarks">Bookmarks</span> <span id="bmCount" class="muted"></span></div></div>
+      <button type="button" class="tbtn" id="bmClose" aria-label="Close"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div id="bmBody" class="ds-body"></div>
+  </div>
+</div>
+
+<!-- ===================== WORD MODAL ===================== -->
+<div id="wordModal" class="modal" hidden role="dialog" aria-modal="true" onclick="if(event.target===this) window.__closeWordModal()">
+  <div class="modal-box" id="wordBox" tabindex="-1" onclick="event.stopPropagation()">
+    <h3 style="margin:0 0 12px" data-i18n="newWord">New word</h3>
+    <label class="lbl" data-i18n="wordField">Word</label>
+    <input id="wForeign" class="inp" autocomplete="off">
+    <label class="lbl" for="wTranscription" data-i18n="fieldTranscription">Transcription</label>
+    <input id="wTranscription" class="inp" autocomplete="off" placeholder="[ˈeksəmpl]">
+    <label class="lbl" data-i18n="translationField">Translation</label>
+    <input id="wTranslation" class="inp" autocomplete="off" placeholder="-">
+    <label class="lbl" data-i18n="contextField">Context (sentence)</label>
+    <input id="wContext" class="inp" autocomplete="off">
+    <label class="lbl" data-i18n="sentenceTranslation">Sentence translation</label>
+    <input id="wSentenceTranslation" class="inp" autocomplete="off">
+    <div style="display:flex;gap:8px;margin-top:16px">
+      <button id="wordSave" class="btn accent" style="flex:1" type="button" data-i18n="save">Save</button>
+      <button id="wordCancel" class="btn" style="flex:1" type="button"
+        onclick="window.__closeWordModal()" data-i18n="cancel">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== BOTTOM TAB BAR ===================== -->
+<nav id="tabbar" class="bnav">
+  <button class="nb" data-tab="library">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+      <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+    </svg>
+    <span data-i18n="bookshelf">Bookshelf</span>
+  </button>
+  <button class="nb" data-tab="read">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/>
+      <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>
+    </svg>
+    <span data-i18n="read">Read</span>
+  </button>
+  <button class="nb" data-tab="quiz">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="10"/>
+      <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/>
+      <line x1="12" y1="17" x2="12.01" y2="17"/>
+    </svg>
+    <span data-i18n="quiz">Quiz</span>
+  </button>
+  <button class="nb" data-tab="settings">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="3"/>
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+    </svg>
+    <span data-i18n="settings">Settings</span>
+  </button>
+</nav>
+
+<!-- third-party libraries (all local: the app works 100% offline) -->
+<script src="lib/dexie.min.js"></script>
+<script src="lib/pdf.min.js"></script>
+<script src="lib/jszip.min.js"></script>
+<script src="lib/epub.min.js"></script>
+<script src="lib/fflate.js"></script>
+
+<!-- application modules (order matters) -->
+<script src="i18n.js"></script>
+<script src="ui.js"></script>
+<script src="customselect.js"></script>
+<script src="dictcore.js"></script>
+<script src="dbschema.js"></script>
+<script src="quiz.js"></script>
+<script src="extlinks.js"></script>
+<script src="db.js"></script>
+<script src="backup.js"></script>
+<script src="display.js"></script>
+<script src="power.js"></script>
+<script src="bookmarks.js"></script>
+<script src="reader.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
