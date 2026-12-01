@@ -26,7 +26,8 @@ var Display = (function () {
   var S = Object.assign({}, DEFAULTS);
   var subs = [];
   var active = false;            // true while the reader tab is showing (the orientation lock only applies then)
-  var lastVisChange = 0;         // when the page last became hidden / visible\n  var lastConfigChange = 0; (system fullscreen exits happen around it)
+  var lastVisChange = 0;         // when the page last became hidden / visible
+  var lastConfigChange = 0;      // system fullscreen exits happen around it
   var root = document.documentElement;
 
   var clamp = function (v, lo, hi) { return Math.min(hi, Math.max(lo, v)); };
