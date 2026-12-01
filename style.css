@@ -398,10 +398,12 @@ html:not(.native-sel) ::selection { background: transparent; }
 }
 
 /* Vocabulary marks (PDF text layer + TXT/FB2; EPUB gets the same rules injected into its iframes).
-   Words added to the vocabulary: warm highlight + saved translation above. Looked-up only: cool highlight. */
-.rt-mark { border-radius: 3px; position: relative; }\n.rt-vocab[data-tr] { display: inline-block; vertical-align: baseline; }
-.rt-vocab { background: var(--mk-vocab); }
-.rt-look { background: var(--mk-look); }
+   Words added to the vocabulary: warm highlight + saved translation above. Looked-up only: cool highlight.
+   The optional underline style comes from --mk-deco (Settings → Vocabulary highlighting → Underline style). */
+.rt-mark { border-radius: 3px; position: relative; }
+.rt-vocab[data-tr] { display: inline-block; vertical-align: baseline; }
+.rt-vocab { background: var(--mk-vocab); text-decoration: var(--mk-deco, none); text-decoration-color: var(--mk-rt); text-underline-offset: 2px; }
+.rt-look { background: var(--mk-look); text-decoration: var(--mk-deco, none); text-decoration-color: currentColor; text-underline-offset: 2px; }
 .rt-vocab[data-tr]::before {
   content: attr(data-tr);
   position: absolute;
@@ -445,6 +447,7 @@ html.book-locked .pdf-wrap { overflow-x: hidden; }          /* locked: no accide
   max-width: 720px;
   margin: 0 auto;
   line-height: var(--line-height, 1.6);
+  font-family: var(--reader-font, inherit);
   font-size: calc(var(--font-size, 18px) * var(--book-zoom, 1));   /* book zoom scales the text only */
   text-align: var(--text-align, left);
 }
@@ -917,18 +920,70 @@ html[dir="rtl"] .tile { text-align: right; }
 .fc-actions .gi { font-size: 11px; font-weight: 500; opacity: .75; font-variant-numeric: tabular-nums; }
 
 /* ============================================================
-   READER: quick-settings bar (ReadEra-style), collapsible, above the tab bar
+   READER: quick-settings bar (ReadEra-style), collapsible, above the tab bar.
+   One compact row: language + orientation + lock, then the zoom slider, then the menu tap zone rows.
    ============================================================ */
 .qbar { position: absolute; left: 0; right: 0; bottom: calc(64px + env(safe-area-inset-bottom)); z-index: 25; }
-.qbar-panel { background: var(--surface); border-top: 1px solid var(--border); padding: 8px 12px 10px; }
+.qbar-panel { background: var(--surface); border-top: 1px solid var(--border); padding: 6px 10px 8px; }
 .qbar-panel[hidden] { display: none; }
-.qlang { gap: 10px; margin-bottom: 6px; }
-.qlabel { flex: 0 0 auto; font-size: 13px; color: var(--muted); }
-.qselect { flex: 1; min-width: 0; height: 40px; padding: 0 8px; appearance: auto; }
 .qrow { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.qrow + .qrow { margin-top: 6px; }
-.qgroup { display: flex; gap: 2px; }
-.qsep { width: 1px; align-self: stretch; background: var(--border); margin: 2px 4px; }
+.qrow + .qrow { margin-top: 5px; }
+
+/* Main row: language selector + orientation group + pan/scroll lock, all in ONE horizontal flex row */
+.qmain { justify-content: space-between; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
+.qmain .qbtn { width: 36px; height: 32px; border-radius: 8px; flex: 0 0 auto; }
+
+/* Compact book-language picker: globe icon + short-code dropdown (EN, RU, DE …) */
+.book-language { display: inline-flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto; color: var(--muted); }
+.book-language .cs { display: inline-flex; flex: 0 1 auto; min-width: 0; }
+.book-language .cs.cs-flex { flex: 0 1 auto; }
+.book-language .cs-btn { min-height: 32px; min-width: 0; padding: 0 8px; border-radius: 8px; font-size: 13px; font-weight: 600; gap: 4px; }
+.book-language .cs-caret { font-size: 10px; }
+.book-language .cs-pop { min-width: 150px; }
+
+/* 5-button screen-orientation group: rotate left (upside down / horizontal) · auto · rotate right (horizontal / upside down) */
+.orientation-group {
+  display: flex;
+  align-items: center;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  padding: 2px;
+  border-radius: 8px;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+.icon-btn {
+  width: 30px;
+  height: 30px;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0;
+}
+.icon-btn.active { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+
+/* Menu tap zone rows (mode chips + zone-size slider) */
+.qz-label { flex: 0 0 auto; font-size: 12px; color: var(--muted); }
+.qtap { flex-wrap: wrap; }
+.qz-modes { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+.qchip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  line-height: 1.2;
+}
+.qchip.active { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.qhint { margin: 5px 0 0; font-size: 11px; color: var(--muted); line-height: 1.35; }
+
 .qbtn {
   display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: 0 0 auto;
   border: 1px solid transparent; border-radius: 12px; background: transparent; color: var(--text); cursor: pointer; padding: 0;
@@ -936,8 +991,6 @@ html[dir="rtl"] .tile { text-align: right; }
 }
 .qbtn:active { background: rgba(127,127,127,.15); }
 .qbtn.active { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
-.qscreen .ic-win, .qscreen.active .ic-full { display: none; }
-.qscreen.active .ic-win { display: block; }
 .qlock .ic-locked, .qlock.active .ic-unlocked { display: none; }
 .qlock.active .ic-locked { display: block; }
 .qslider { gap: 10px; }
@@ -945,6 +998,60 @@ html[dir="rtl"] .tile { text-align: right; }
 .qicon { flex: 0 0 auto; color: var(--muted); }
 .qval { min-width: 46px; text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); }
 input[type=range]:disabled { opacity: .45; }
+
+/* ============================================================
+   MENU TAP ZONE — live overlay preview over the reader viewport
+   (non-interactive; shown only while the reader settings panel is open)
+   ============================================================ */
+.tapzone-overlay { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.tapzone-overlay[hidden] { display: none; }
+.tapzone-box {
+  position: absolute;
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 60%, transparent);
+  border-radius: 10px;
+}
+.tapzone-cap {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  font-size: 11px; font-weight: 700; letter-spacing: .3px; white-space: nowrap;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+
+/* ============================================================
+   SETTINGS — LIVE PREVIEW BOXES (typography + vocabulary highlighting)
+   Driven by the same CSS variables as the reader, so they always match the real book text.
+   ============================================================ */
+.preview-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  font-family: var(--reader-font, inherit);
+  font-size: var(--font-size, 18px);
+  line-height: var(--line-height, 1.6);
+  text-align: var(--text-align, left);
+  color: var(--text);
+}
+.preview-box .preview-cap {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px;
+  color: var(--muted); margin-bottom: 6px; text-align: left;
+}
+.preview-box p { margin: 0; }
+.vocab-preview { padding-top: 26px; }          /* room for the translation shown above a vocabulary word */
+.vp-badges { margin-top: 10px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.vp-badge {
+  display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 700;
+  background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent);
+}
+.vp-badge.new { background: color-mix(in srgb, var(--good) 15%, transparent); color: var(--good); }
+.vp-badge.learning { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
 
 
 /* Orientation fallback (no Screen Orientation API, e.g. iOS Safari): rotate the reader itself */

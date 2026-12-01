@@ -1,6 +1,6 @@
 /* global db, saveBook, listBooks, deleteBook, getBook, getBookFile, getProgress, saveProgress,
    addBookmark, getSetting, setSetting, enforcePersistentStorage, saveBookCover, setBookFavorite,
-   Reader, Quiz, I18N, UI, Display, Backup, ExtLinks, DictCore, Bookmarks,
+   Reader, Quiz, I18N, UI, Display, Backup, ExtLinks, DictCore, Bookmarks, TapZone,
    addWord, listWords, listWordsForBook, deleteWord, updateWordSrs, addLookup, listLookups,
    listLanguages, getLanguage, addLanguage, updateLanguage, deleteLanguage, getDictionaryMeta,
    lookupWord, lookupEntries, storageEstimate */
@@ -61,10 +61,31 @@
     { id: 'gray',   name: 'colGray',   light: 'rgba(158,158,158,.36)', dark: 'rgba(189,189,189,.34)' }
   ];
 
-  var STEPPERS = {
-    glossSize:     { min: 30, max: 100, step: 5, fmt: function (v) { return v + '%'; } },
-    newPerSession: { min: 0,  max: 200, step: 1, fmt: function (v) { return String(v); } }
+  // Reader font families (web-safe stacks only: they must resolve 100% offline). [id, i18n label]
+  var FONTS = [
+    ['system', 'fontSystem'],
+    ['serif', 'fontSerif'],
+    ['sans', 'fontSans'],
+    ['mono', 'fontMono']
+  ];
+  var FONT_STACKS = {
+    system: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+    serif: 'Georgia, Times New Roman, serif',
+    sans: 'Arial, Helvetica, sans-serif',
+    mono: 'Courier New, monospace'
   };
+  // Underline style of marked words: setting id → CSS text-decoration value
+  var UNDERLINES = ['none', 'solid', 'dotted', 'dashed'];
+  var DECOR = { none: 'none', solid: 'underline', dotted: 'underline dotted', dashed: 'underline dashed' };
+
+  var STEPPERS = {
+    glossSize: { min: 30, max: 100, step: 5, fmt: function (v) { return v + '%'; } }
+  };
+  /** Stepper limits. "New words per session" is capped by the vocabulary size, so its limits are computed live. */
+  function stepperCfg(k) {
+    if (k === 'newPerSession') return { min: 0, max: state.quiz.words.length, step: 1, fmt: function (v) { return String(v); } };
+    return STEPPERS[k];
+  }
 
   var state = {
     tab: 'library',
@@ -75,7 +96,7 @@
     settings: {
       theme: 'light', accent: '#1a73e8', fontSize: 18,
       align: 'left', lineHeight: 1.6, readingMode: 'scroll', lang: 'en',
-      longPressMs: 500,
+      longPressMs: 500, fontFamily: 'system', vocabUnderline: 'none',
       glossOn: true, glossSize: 55, glossColor: 'amber', lookColor: 'blue', vocabColor: 'amber',
       newPerSession: 10, studyLang: '', nativeLang: '',
       hlVocab: true, hlLook: true, keepAwake: true, keepAlive: false, floatApps: false, immersiveInstall: false
@@ -135,6 +156,7 @@
     CustomSelect.enhanceAll();                 // themed dropdowns instead of the platform pickers
     bindLifecycle();
     Display.bind();
+    TapZone.bind();               // reader panel + Settings tab controls for the menu tap zone share one store
 
     applyTheme(state.settings.theme);
     applyFontSettings();
@@ -142,12 +164,14 @@
     var KEYS = [
       ['theme', 'light'], ['accent', '#1a73e8'], ['fontSize', 18], ['align', 'left'], ['lineHeight', 1.6],
       ['readingMode', 'scroll'], ['lang', 'en'], ['viewMode', 'large'], ['sortKey', 'addedAt'], ['sortDir', -1],
-      ['longPressMs', 500], ['menuTapMode', 'center'], ['cardFront', DEFAULT_FRONT], ['cardBack', DEFAULT_BACK],
+      ['longPressMs', 500], ['fontFamily', 'system'], ['vocabUnderline', 'none'],
+      ['cardFront', DEFAULT_FRONT], ['cardBack', DEFAULT_BACK],
       ['wordSortKey', 'createdAt'], ['wordSortDir', -1],
       ['glossOn', true], ['glossSize', 55], ['glossColor', 'amber'], ['lookColor', 'blue'], ['vocabColor', 'amber'],
       ['newPerSession', 10], ['studyLang', ''], ['nativeLang', ''],
       ['hlVocab', true], ['hlLook', true], ['keepAwake', true], ['keepAlive', false], ['floatApps', false], ['immersiveInstall', false],
-      ['lastOpenBookId', null]
+      ['lastOpenBookId', null],
+      ['menuTapMode', 'center']          // legacy value, read once to migrate it into the new menu tap zone
     ];
 
     Promise.all(KEYS.map(function (k) { return getSetting(k[0], k[1]); })).then(function (arr) {
@@ -161,8 +185,10 @@
       state.settings.readingMode = s.readingMode;
       state.settings.lang = s.lang || 'en';
       state.settings.longPressMs = Number(s.longPressMs) || 500;
-      state.settings.menuTapMode = s.menuTapMode === 'edges' ? 'edges' : 'center';
-      var menuTapControl = $('menuTapMode'); if (menuTapControl) menuTapControl.value = state.settings.menuTapMode;
+      state.settings.fontFamily = FONTS.some(function (f) { return f[0] === s.fontFamily; }) ? s.fontFamily : 'system';
+      state.settings.vocabUnderline = UNDERLINES.indexOf(s.vocabUnderline) > -1 ? s.vocabUnderline : 'none';
+      // One-time migration: the old "center / top-bottom edges" menu toggle becomes the new 3-mode tap zone.
+      if (!TapZone.hasStored()) TapZone.set({ mode: s.menuTapMode === 'edges' ? 'tb' : TapZone.get().mode });
       state.settings.glossOn = s.glossOn !== false;
       state.settings.glossSize = clampNum(s.glossSize, 30, 100, 55);
       state.settings.glossColor = paletteHas(GLOSS_COLORS, s.glossColor) ? s.glossColor : 'amber';
@@ -191,13 +217,16 @@
       applySystem();
       applyViewMode(state.viewMode);
       renderLangSelect();
+      renderFontSelect();
       renderNativeSelect();
       renderSettingsControls();
       applyReadingMode();
       updateSortUI();
       updateWordSortUI();
       renderSides();
-      return Display.load();
+      return db.settings.get('newPerSession').then(function (r) {
+        state.settings.newPerSessionSaved = r != null;      // "user chose a value" vs. the dynamic default min(10, totalWords)
+      }).then(function () { return Display.load(); });
     }).catch(function (e) { console.error('[settings]', e); }).then(function () {
       refreshLibrary();
       refreshWords();
@@ -305,21 +334,23 @@
     document.documentElement.style.setProperty('--font-size', state.settings.fontSize + 'px');
     document.documentElement.style.setProperty('--line-height', state.settings.lineHeight);
     document.documentElement.style.setProperty('--text-align', state.settings.align);
+    document.documentElement.style.setProperty('--reader-font', FONT_STACKS[state.settings.fontFamily] || FONT_STACKS.system);
     var fsVal = document.getElementById('fsVal');
     if (fsVal) fsVal.textContent = state.settings.fontSize;
     var al = document.getElementById('setAlign');
     if (al) al.value = state.settings.align;
+    var ff = document.getElementById('setFontFamily');
+    if (ff) ff.value = state.settings.fontFamily;
     var lh = document.getElementById('setLineHeight');
     if (lh) lh.value = state.settings.lineHeight;
     var lhVal = document.getElementById('lhVal');
     if (lhVal) lhVal.textContent = Number(state.settings.lineHeight).toFixed(1);
     var lp = document.getElementById('setLongPress');
-    var menuTap = document.getElementById('menuTapMode');
-    if (menuTap) { menuTap.value = state.settings.menuTapMode || 'center'; menuTap.addEventListener('change', function () { state.settings.menuTapMode = this.value === 'edges' ? 'edges' : 'center'; setSetting('menuTapMode', state.settings.menuTapMode); }); }
     if (lp) lp.value = state.settings.longPressMs;
     var lpVal = document.getElementById('lpVal');
     if (lpVal) lpVal.textContent = state.settings.longPressMs;
     Reader.updateStyles();
+    renderFontPreview();
   }
 
   // ===================== TABS =====================
@@ -342,7 +373,8 @@
       b.classList.toggle('active', b.getAttribute('data-tab') === name);
     });
     document.body.setAttribute('data-active-tab', name);
-    if (name === 'read' && state.openBookId) Display.enterReader(false); else Display.leaveReader();
+    TapZone.showOverlay(name === 'read' && !$('qbarPanel').hidden);   // the live zone preview belongs to the reader viewport
+    if (name === 'read' && state.openBookId) Display.enterReader(); else Display.leaveReader();
     updateImmersive();
     Power.setReading(name === 'read' && !!state.openBookId);
     if (name !== 'read') { Reader.clearSelection(); closeDictSheet(); }
@@ -543,16 +575,20 @@
     // Reader -> UI: one popup, repositioned on every new selection, hidden on every clear
     Reader.onSelection(function (info) { state.selection = info; place(info.rect); });
     Reader.onClear(function () { pop.hidden = true; });
-    // ReadEra style: bars are hidden while reading; tapping the very top / bottom edge brings them back,
-    // tapping the middle of the page hides them again.
+    // Menu tap zone (ReadEra style): a tap inside the configured zone toggles the reader menu / display-settings
+    // panel; a tap anywhere else pages the book (left half = previous page, right half = next page).
     Reader.onBlankTap(function (pt) {
       if (!$('qbarPanel').hidden) { setQbar(false); return; }   // first tap just collapses the display bar
-      var zone = Reader.EDGE;
-      var edgeMode = state.settings.menuTapMode === 'edges';
-      var inEdge = pt && (pt.y <= zone || pt.y >= window.innerHeight - zone);
-      var inCenter = pt && pt.y > window.innerHeight * 0.30 && pt.y < window.innerHeight * 0.70;
-      if ((edgeMode && inEdge) || (!edgeMode && inCenter)) setChrome(!state.chrome);
-
+      if (!pt) return;
+      if (window.getSelection && String(window.getSelection())) return;   // a selection was just dismissed: ignore
+      var t = pt.target;                                                   // taps on interactive elements: ignore
+      if (t && t.closest && t.closest('a,button,input,select,textarea,label,[role="button"]')) return;
+      var host = $('rbody'); if (!host) return;
+      var r = host.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      var nx = (pt.x - r.left) / r.width, ny = (pt.y - r.top) / r.height;   // normalized 0..1
+      if (TapZone.hit(nx, ny)) setQbar(true);                              // menu zone: toggle the reader menu / settings UI
+      else Reader.pageStep(nx < 0.5 ? -1 : 1);                             // standard page navigation
     });
 
     if (pop) {
@@ -755,7 +791,7 @@
     $('readerRoot').hidden = false;
     state.chrome = false; clearTimeout(state.chromeTimer);
     showTab('read');
-    Display.enterReader(true);                       // a book was opened by a tap: (re-)apply the saved fullscreen + orientation
+    Display.enterReader();                           // a book was opened by a tap: (re-)apply the saved orientation lock
     setReaderState('loading');
 
     var engineTimeout = new Promise(function (_, rej) {
@@ -832,6 +868,7 @@
     panel.hidden = !open;
     $('qbar').setAttribute('data-open', String(!!open));
     var b = $('qbarBtn'); if (b) b.setAttribute('aria-expanded', String(!!open));
+    TapZone.showOverlay(open);        // live preview of the menu tap zone while the settings panel is open
     if (open) { state.chrome = true; clearTimeout(state.chromeTimer); updateImmersive(); }
     else setChrome(true);
   }
@@ -866,11 +903,12 @@
     sel.textContent = '';
     LANGUAGES.forEach(function (l) {
       var o = document.createElement('option'); o.value = l[0];
-      o.textContent = l[1] + ' (' + l[0] + ')' + (have[l[0]] ? ' ✓' : '');
+      o.title = l[1];                                                   // full name: native <select> tooltip
+      o.textContent = l[0].toUpperCase() + (have[l[0]] ? ' ✓' : '');    // compact short code + dictionary marker
       sel.appendChild(o);
     });
     if (!Array.prototype.some.call(sel.options, function (o) { return o.value === state.currentLangCode; })) {
-      var x = document.createElement('option'); x.value = x.textContent = state.currentLangCode; sel.appendChild(x);
+      var x = document.createElement('option'); x.value = state.currentLangCode; x.textContent = state.currentLangCode.toUpperCase(); sel.appendChild(x);
     }
     sel.value = state.currentLangCode;
   }
@@ -951,8 +989,7 @@
     var lh = document.getElementById('setLineHeight');
     var langSel = document.getElementById('setLang');
     var lp = document.getElementById('setLongPress');
-    var menuTap = document.getElementById('menuTapMode');
-    if (menuTap) { menuTap.value = state.settings.menuTapMode || 'center'; menuTap.addEventListener('change', function () { state.settings.menuTapMode = this.value === 'edges' ? 'edges' : 'center'; setSetting('menuTapMode', state.settings.menuTapMode); }); }
+    var ff = document.getElementById('setFontFamily');
 
     if (fsMinus) fsMinus.addEventListener('click', function () {
       state.settings.fontSize = Math.max(12, state.settings.fontSize - 1);
@@ -966,6 +1003,22 @@
       state.settings.align = this.value;
       applyFontSettings(); setSetting('align', this.value);
     });
+    if (ff) ff.addEventListener('change', function () {
+      var v = this.value;
+      state.settings.fontFamily = FONTS.some(function (f) { return f[0] === v; }) ? v : 'system';
+      applyFontSettings(); setSetting('fontFamily', state.settings.fontFamily);
+    });
+    // Underline style of marked words (Settings → Vocabulary highlighting)
+    document.querySelectorAll('.chip[data-ul]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var v = b.getAttribute('data-ul');
+        if (UNDERLINES.indexOf(v) < 0) return;
+        state.settings.vocabUnderline = v;
+        setSetting('vocabUnderline', v);
+        applyMarkStyles();
+        renderSettingsControls();
+      });
+    });
     if (lh) lh.addEventListener('input', function () {
       state.settings.lineHeight = Number(this.value);
       applyFontSettings(); setSetting('lineHeight', state.settings.lineHeight);
@@ -976,6 +1029,7 @@
       setSetting('lang', this.value);
       // re-render dynamic, JS-built UI in the new language
       renderSides(); renderQuizHome(); updateSortUI(); updateWordSortUI(); refreshLanguages(); renderSettingsControls(); refreshStorageInfo();
+      renderFontSelect(); renderFontPreview(); renderVocabPreview(); TapZone.render();
     });
     if (lp) lp.addEventListener('input', function () {
       state.settings.longPressMs = Number(this.value);
@@ -986,6 +1040,18 @@
 
     var addLang = document.getElementById('addLanguageBtn');
     if (addLang) addLang.addEventListener('click', openLangModal);
+  }
+
+  /** Fills the "Font family" dropdown (Settings → Font settings). */
+  function renderFontSelect() {
+    var sel = document.getElementById('setFontFamily'); if (!sel) return;
+    sel.innerHTML = '';
+    FONTS.forEach(function (f) {
+      var o = document.createElement('option');
+      o.value = f[0]; o.textContent = I18N.t(f[1]);
+      sel.appendChild(o);
+    });
+    sel.value = state.settings.fontFamily;
   }
 
   function renderLangSelect() {
@@ -1017,7 +1083,7 @@
   function paletteGet(list, id) { return list.filter(function (c) { return c.id === id; })[0] || list[0]; }
   function isDarkTheme() { return state.settings.theme === 'dark' || state.settings.theme === 'amoled'; }
 
-  /** Pushes the highlight / gloss settings into CSS variables (main document) and into the EPUB frames. */
+  /** Pushes the highlight / gloss / underline settings into CSS variables (main document) and into the EPUB frames. */
   function applyMarkStyles() {
     var st = state.settings, dk = isDarkTheme(), r = document.documentElement.style;
     var g = paletteGet(GLOSS_COLORS, st.glossColor), l = paletteGet(HILITE_COLORS, st.lookColor), v = paletteGet(HILITE_COLORS, st.vocabColor);
@@ -1025,10 +1091,12 @@
     r.setProperty('--mk-look', dk ? l.dark : l.light);
     r.setProperty('--mk-vocab', dk ? v.dark : v.light);
     r.setProperty('--gloss-size', (st.glossSize / 100) + 'em');
+    r.setProperty('--mk-deco', DECOR[st.vocabUnderline] || 'none');
     document.documentElement.classList.toggle('no-gloss', !st.glossOn);
     document.documentElement.classList.toggle('no-hl-vocab', !st.hlVocab);     // two independent highlight switches
     document.documentElement.classList.toggle('no-hl-look', !st.hlLook);
     Reader.updateStyles();
+    renderVocabPreview();
   }
 
   function setSwitchLabels() {
@@ -1040,8 +1108,11 @@
   function renderSettingsControls() {
     setSwitchLabels();
     document.querySelectorAll('[data-switch]').forEach(function (el) { el.setAttribute('aria-checked', String(!!state.settings[el.getAttribute('data-switch')])); });
+    document.querySelectorAll('.chip[data-ul]').forEach(function (b) {
+      b.classList.toggle('chip-active', b.getAttribute('data-ul') === state.settings.vocabUnderline);
+    });
     document.querySelectorAll('[data-stepper]').forEach(function (el) {
-      var k = el.getAttribute('data-stepper'), cfg = STEPPERS[k], out = el.querySelector('.stepper-val');
+      var k = el.getAttribute('data-stepper'), cfg = stepperCfg(k), out = el.querySelector('.stepper-val');
       if (!cfg || !out) return;
       var val = state.settings[k];
       out.textContent = cfg.fmt(val);
@@ -1050,6 +1121,40 @@
     });
     document.querySelectorAll('[data-colorsel]').forEach(buildColorSelect);
     renderQuizHome();
+  }
+
+  // ===================== LIVE PREVIEW BOXES (Settings) =====================
+  /** Typography preview (Settings → Font settings): follows font family, size, line height and alignment in real time. */
+  function renderFontPreview() {
+    var box = document.getElementById('fontPreview'); if (!box) return;
+    box.innerHTML = '';
+    var cap = document.createElement('div');
+    cap.className = 'preview-cap'; cap.textContent = I18N.t('previewLabel');
+    box.appendChild(cap);
+    var p = document.createElement('p');
+    p.textContent = I18N.t('previewSample');
+    box.appendChild(p);
+  }
+
+  /** Highlighting preview (Settings → Vocabulary highlighting): marked words, the gloss above them, the underline
+   *  style and the SRS status badges — all driven by the same CSS variables as the book text, so it never drifts. */
+  function renderVocabPreview() {
+    var box = document.getElementById('vocabPreview'); if (!box) return;
+    box.innerHTML = '';
+    var cap = document.createElement('div');
+    cap.className = 'preview-cap'; cap.textContent = I18N.t('previewLabel');
+    box.appendChild(cap);
+    var p = document.createElement('p');
+    p.className = 'vp-sentence';
+    p.innerHTML = I18N.t('previewVocab');
+    box.appendChild(p);
+    var badges = document.createElement('div');
+    badges.className = 'vp-badges';
+    badges.innerHTML =
+      '<span class="vp-badge new">' + esc(I18N.t('statNew')) + '</span>' +
+      '<span class="vp-badge learning">' + esc(I18N.t('statLearning')) + '</span>' +
+      '<span class="vp-badge">' + esc(I18N.t('dueWords')) + '</span>';
+    box.appendChild(badges);
   }
 
   /** Accessible dropdown with colour swatches (a native <select> cannot show them reliably on mobile). */
@@ -1102,11 +1207,14 @@
       });
     });
     document.querySelectorAll('[data-stepper]').forEach(function (el) {
-      var k = el.getAttribute('data-stepper'), cfg = STEPPERS[k];
+      var k = el.getAttribute('data-stepper');
       el.addEventListener('click', function (e) {
+        var cfg = stepperCfg(k);                 // live limits: "New words per session" follows the vocabulary size
         var b = e.target.closest('[data-step]'); if (!b || b.disabled || !cfg) return;
         var v = clampNum(state.settings[k] + cfg.step * Number(b.getAttribute('data-step')), cfg.min, cfg.max, state.settings[k]);
-        state.settings[k] = v; setSetting(k, v); renderSettingsControls();
+        state.settings[k] = v;
+        if (k === 'newPerSession') state.settings.newPerSessionSaved = true;   // from now on this is the user's choice
+        setSetting(k, v); renderSettingsControls();
         if (k === 'glossSize') applyMarkStyles();
       });
     });
@@ -1597,7 +1705,28 @@
       Array.from(q.knownWords).forEach(function (id) {
         if (!ids.has(id)) { q.knownWords.delete(id); q.checked.delete(id); }
       });
+      syncNewPerSession();   // "New words per session" can never exceed the number of words that exist
       renderQuizHome();
+    });
+  }
+
+  /** Keeps "New words per session" within the vocabulary size. Until the user chooses a value the setting follows the
+   *  dynamic default min(10, totalWords); a chosen value is persisted and re-clamped (and the clamped value saved)
+   *  whenever words are deleted, so it can never exceed the number of words that exist. */
+  function syncNewPerSession() {
+    var total = state.quiz.words.length;
+    var base = state.settings.newPerSessionSaved ? state.settings.newPerSession : Math.min(10, total);
+    var v = Math.min(base, total);                     // active value ≤ totalWords, always
+    if (v !== state.settings.newPerSession) {
+      state.settings.newPerSession = v;
+      if (total > 0 && state.settings.newPerSessionSaved) setSetting('newPerSession', v);
+    }
+    document.querySelectorAll('[data-stepper="newPerSession"]').forEach(function (el) {
+      var out = el.querySelector('.stepper-val');
+      if (out) out.textContent = String(v);
+      var minus = el.querySelector('[data-step="-1"]'), plus = el.querySelector('[data-step="1"]');
+      if (minus) minus.disabled = v <= 0;
+      if (plus) plus.disabled = v >= total;
     });
   }
 

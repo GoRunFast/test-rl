@@ -38,7 +38,7 @@ named files, which is why Chrome refused to treat it as installable.
 | IndexedDB schema v5, persistent storage, backup | `dbschema.js`, `db.js`, `backup.js`, Settings → *Backup & storage* |
 | Dictionary import (WikDict / FreeDict / TSV) in a Web Worker | `dictworker.js`, `dictcore.js`; Settings → Study languages → Add/Edit |
 | Gloss + highlight settings | Settings → *Vocabulary highlighting* |
-| Book display (screen mode, orientation, zoom, lock) | `display.js` + reader bar + Settings → *Book display* (one shared state) |
+| Book display (menu tap zone, orientation, zoom, lock) | `display.js` + `tapzone.js` + reader bar + Settings → *Book display* (one shared state) |
 | Isolated zoom (UI chrome stays 100 %) | `#bookStage` in `index.html`, `reader.js`, `style.css` |
 | External dictionary / translator presets | `extlinks.js` |
 | Dictionary bottom sheet + prefilled *New word* (no autofocus) | `app.js` (`openDictSheet`, `openWordModal`) |
@@ -82,7 +82,7 @@ node tests/redirect-server.js . 8780 &  node tests/e2e-offline.js http://localho
 ## Known limitations — please read
 
 * **Not tested on a real phone.** Everything was verified in desktop Chromium (390×780 viewport) incl. offline cold start, install
-  prerequisites, worker import, PDF/EPUB/TXT zoom and positions, migration. Android *intent* launches, real Fullscreen/orientation lock and touch pinch
+  prerequisites, worker import, PDF/EPUB/TXT zoom and positions, migration. Android *intent* launches, the real orientation lock and touch pinch
   need a check on your device.
 * **External app links:** translator "app" entries use Android `intent:` URLs with the app package and a web fallback; iOS/desktop use
   the web URL (universal link if the app supports it). GoldenDict/StarDict on Android use the ColorDict intent
@@ -91,9 +91,10 @@ node tests/redirect-server.js . 8780 &  node tests/e2e-offline.js http://localho
   `{text}`, `{from}`, `{to}`) or edit `extlinks.js`.
 * **Orientation names:** 0° = `portrait-primary`, 90° = `landscape-primary`, 180° = `portrait-secondary`, 270° = `landscape-secondary`
   (the values of `screen.orientation.angle`). Which physical direction is "clockwise" depends on the device. Chrome only allows locking
-  in fullscreen or an installed standalone window; the app enters fullscreen automatically when needed. Without the API (iOS Safari) the
+  in an installed standalone window; if `lock()` is refused, the CSS rotation fallback is used. Without the API (iOS Safari) the
   reader is rotated with CSS; the selection popup position is approximate in that mode.
-* **iOS iPhone has no Fullscreen API:** "Fullscreen" hides the app's own bars instead.
+* In-app fullscreen mode (the Fullscreen API switch) was removed — it caused layout and usability problems. The installed app can
+  still start with hidden system bars via *Hide the system bars when the installed app starts* (`manifest-fullscreen.json`).
 * Browser pinch-zoom of the page is disabled on purpose (`user-scalable=no`) so it can never scale the UI; the book zooms with the bar,
   Settings, or a two-finger pinch on the book.
 * New UI strings are translated to English and Russian; other interface languages fall back to English for those strings.
@@ -145,10 +146,8 @@ ignored (nothing is laid out or saved) and the last good position is restored wh
 immediately before opening an external translator, on `visibilitychange`/`pagehide`/`freeze`; text anchors now include the paragraph
 margin (no 15 px drift); EPUB keeps its CFI fresh from the scroll position.
 
-**Fullscreen / orientation.** Fullscreen is no longer left and re-entered on every tab switch (each re-entry makes the browser show its
-own banner). A fullscreen exit that the *system* causes while the app is in the background no longer overwrites your saved choice, and
-on return the orientation lock and zoom are re-applied. Chrome's own "Viewing full screen" banner cannot be switched off by web code;
-it now appears only when fullscreen is really entered.
+**Fullscreen / orientation.** In-app fullscreen mode has been **removed** (see Round 6): the app always runs windowed; only the
+orientation lock remains, plus the *installed-app* manifest option that hides the system bars at launch.
 
 **Orientation icons.** Each icon is one phone with a camera dot at the top and a home bar at the bottom, rotated: 0° = upright,
 180° = upside down, 90° = `landscape-primary` (device turned left, dot on the left), 270° = `landscape-secondary` (dot on the right).
@@ -225,4 +224,36 @@ Sentence selection recognises `。！？`.
 **Settings / Quiz.** Dropdown lists were drawn at z-index 9800, *below* the modal (10000); they are now above everything (30000).
 Two independent switches: highlight saved words / highlight looked-up words (the translation above a saved word is a third switch).
 The study session is a fixed overlay between the top of the screen and the tab bar, with safe-area padding, so *Quit* can no longer scroll away or
-sit under the status bar in fullscreen.
+sit under the status bar.
+
+
+## Round 6 — what changed and why
+
+**Fullscreen removed.** The in-app Fullscreen API mode (reader-bar toggle, Settings → *Screen mode*, pseudo-fullscreen fallback,
+`screenMode` setting, all related handlers) was removed completely — it caused layout and usability problems. `display.js` now manages
+only orientation, zoom and lock. The *installed-app* launch mode (*Hide the system bars when the installed app starts*,
+`manifest-fullscreen.json`) is a separate feature and stays.
+
+**One source of truth for settings.** Every display/reader setting lives in exactly one store, and every control reads from it:
+`display.js` (orientation, zoom, lock — reader bar and Settings tab render from the same state), `tapzone.js` (menu tap zone — same)
+and `app.js` `state.settings` (typography, highlighting, quiz — applied through the same functions that render the Settings tab).
+A change made in the reader bar updates the Settings tab and vice versa, with no desynchronisation.
+
+**Menu tap zone (`tapzone.js`).** `{ mode: 'center' | 'tb' | 'lr', size: 10–60 % }` in `localStorage` (default `{ center, 35 }`;
+the old center/edges setting migrates automatically). A tap inside the zone toggles the reader menu / settings panel; a tap outside
+pages the book (left half = previous, right half = next — `Reader.pageStep()` scrolls a screen, or `rend.prev()/next()` for paged
+EPUB). Taps with a selection or on interactive elements (`a`, `button`, …) are ignored. While the reader settings panel is open, a
+non-interactive overlay previews the zone live; mode and size are editable both in the reader bar and in Settings.
+
+**Reader bar (`#qbarPanel`) compacted.** Book language, the 5-button orientation group (rotate-left upside-down · rotate-left · auto ·
+rotate-right · rotate-right upside-down, with home-button/notch device icons and direction arrows) and the pan/scroll lock now share
+ONE horizontal flex row; vertical padding and row gaps were reduced. The book-language picker lost its text label and became a globe
+icon + short-code dropdown (EN, RU, DE …). The fullscreen toggle is gone. Everything fits on 320 px screens without wrapping.
+
+**Live preview boxes.** *Font settings* and *Vocabulary highlighting* each got a compact preview that re-renders in real time. The font
+preview follows family, size, line height and alignment; a new *Font family* setting (web-safe stacks, works offline) was added for it
+and applies to TXT/FB2 and EPUB text. The highlighting preview shows marked words with the real colors, the gloss above vocabulary
+words, a new *Underline style* option (none / solid / dotted / dashed, also applied to the book text) and SRS status badges.
+
+**Quiz — new words per session.** The stepper can never exceed the number of words in the vocabulary: the default is `min(10, totalWords)`, the
+chosen value is persisted, and it is re-clamped (and saved) whenever words are deleted, so the setting can never exceed what exists.

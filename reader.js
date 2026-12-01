@@ -370,8 +370,9 @@ const Reader = (() => {
       lastT = now; lx = e.clientX; ly = e.clientY;
 
       // Single tap on a word that is already known (looked up or saved) opens the action menu at once.
-      // Any other single tap dismisses the selection and is reported as a "blank tap" with its screen position
-      // (the app uses it to show / hide the toolbars).
+      // A tap that dismisses an existing selection is NOT reported as a blank tap (the app's tap-zone logic must
+      // ignore it: no page turn, no menu toggle while text is selected). Any other single tap is reported as a
+      // "blank tap" with its screen position and target (the app uses it for the menu tap zone / page navigation).
       if (taps < 2) {
         const known = e.target && e.target.closest ? e.target.closest('.rt-mark') : null;
         const fp = framePos(), py = e.clientY + fp.top, atEdge = py <= EDGE || py >= innerHeight - EDGE;
@@ -379,9 +380,9 @@ const Reader = (() => {
           const r = pick(doc, e.clientX, e.clientY, 'word');
           if (r) { paint(r); emitSoon(0); return; }
         }
-        if (sel) clearSel();
+        if (sel) { clearSel(); return; }
         // Reported after the double-tap window, so the 2nd tap of a double-tap near an edge never hits a freshly shown toolbar.
-        if (cb.blank) { const f = framePos(), pt = { x: e.clientX + f.left, y: e.clientY + f.top }; blankT = setTimeout(() => { if (cb.blank) cb.blank(pt); }, 300); }
+        if (cb.blank) { const f = framePos(), pt = { x: e.clientX + f.left, y: e.clientY + f.top, target: e.target }; blankT = setTimeout(() => { if (cb.blank) cb.blank(pt); }, 300); }
         return;
       }
 
@@ -398,6 +399,19 @@ const Reader = (() => {
       const free = g.free; end(); root.style.cursor = '';
       if (free) emitSoon(0);
     }, opt);
+  }
+
+  // ===================== Page navigation (taps outside the menu tap zone) =====================
+  /** Scrolls by (x, y) with a graceful fallback for engines without ScrollOptions. */
+  const scrollBy2 = (el, x, y) => {
+    if (!el) return;
+    try { el.scrollBy({ left: x, top: y, behavior: 'smooth' }); }
+    catch (e) { try { el.scrollBy(x, y); } catch (e2) {} }
+  };
+  /** One tap-sized "page" for the current format: dir -1 = previous page, +1 = next page. */
+  function pageStep(dir) {
+    if (!cur || !cur.pageStep) return;
+    try { cur.pageStep(dir < 0 ? -1 : 1); } catch (e) { console.warn('[pageStep]', e); }
   }
 
   // ===================== Isolated book zoom: pinch =====================
@@ -578,6 +592,7 @@ const Reader = (() => {
     };
     c.goTo = pos => { if (!pos || !pos.location) return; c.page = pos.location; c.frac = pos.frac || 0; if (pos.hx != null) c.hx = pos.hx; restoreScroll(); sync(); };
     attach(wrap, { signal: c.ac.signal, scroller: () => wrap });
+    c.pageStep = d => scrollBy2(wrap, 0, d * wrap.clientHeight * 0.9);   // vertical pages: one screen per tap
     return N;
   }
 
@@ -587,7 +602,9 @@ const Reader = (() => {
     const v = k => getComputedStyle(document.documentElement).getPropertyValue(k).trim();
     return `html{-webkit-touch-callout:none;overflow-wrap:anywhere}body{-webkit-tap-highlight-color:transparent;overflow-wrap:anywhere}h1,h2,h3,h4{max-width:100%;overflow-wrap:anywhere;box-sizing:border-box}.rt-vocab[data-tr]{display:inline-block;vertical-align:baseline}@media (pointer:coarse){html,body{-webkit-user-select:none;user-select:none}}html:not(.native-sel) ::selection{background:transparent}` +
       `::highlight(reader-sel){background-color:${v('--sel') || 'rgba(26,115,232,.35)'}}` +
-      `.rt-mark{border-radius:3px;position:relative}.rt-vocab{background:${v('--mk-vocab')}}.rt-look{background:${v('--mk-look')}}` +
+      `.rt-mark{border-radius:3px;position:relative}` +
+      `.rt-vocab{background:${v('--mk-vocab')};text-decoration:${v('--mk-deco') || 'none'};text-decoration-color:${v('--mk-rt')};text-underline-offset:2px}` +
+      `.rt-look{background:${v('--mk-look')};text-decoration:${v('--mk-deco') || 'none'};text-decoration-color:currentColor;text-underline-offset:2px}` +
       `.rt-vocab[data-tr]::before{content:attr(data-tr);position:absolute;left:50%;bottom:100%;transform:translateX(-50%);font-size:${v('--gloss-size') || '.55em'};line-height:1;white-space:nowrap;color:${v('--mk-rt')};font-weight:600;pointer-events:none;max-width:12em;overflow:hidden;text-overflow:ellipsis}` +
       (document.documentElement.classList.contains('no-gloss') ? '.rt-vocab[data-tr]::before{display:none}' : '') +
       (document.documentElement.classList.contains('no-hl-vocab') ? '.rt-vocab{background:transparent}' : '') +
@@ -616,7 +633,8 @@ const Reader = (() => {
       body: {
         color: I(v('--text')), background: I('transparent'),
         'line-height': I(v('--line-height')),
-        'text-align': I(v('--text-align'))
+        'text-align': I(v('--text-align')),
+        'font-family': I(v('--reader-font') || 'inherit')
       }
     });
     const eWrap = $('epubWrap');
@@ -651,6 +669,10 @@ const Reader = (() => {
       return null;
     };
     c.goTo = pos => { if (pos && pos.cfi) { c.lastCfi = pos.cfi; Promise.resolve().then(() => rend.display(pos.cfi)).catch(() => {}); } };
+    c.pageStep = d => {
+      if (paged) { if (d > 0) rend.next(); else rend.prev(); }
+      else scrollBy2(rend.manager && rend.manager.container, 0, d * (rend.manager && rend.manager.container ? rend.manager.container.clientHeight : 0) * 0.9);
+    };
     if (!paged) {
       let st = 0;
       const wireScroll = () => {
@@ -750,6 +772,10 @@ const Reader = (() => {
     };
     wrap.addEventListener('scroll', () => { clearSel(); sync(); }, { passive: true, signal: c.ac.signal });
     attach(wrap, { signal: c.ac.signal, scroller: () => wrap });
+    c.pageStep = d => {                      // page mode pages horizontally (columns), scroll mode vertically
+      if (mode === 'page') scrollBy2(wrap, d * wrap.clientWidth, 0);
+      else scrollBy2(wrap, 0, d * wrap.clientHeight * 0.9);
+    };
     // zoom re-flows the text through a CSS variable (real time); the anchor keeps the same words under the top edge
     c.preview = () => { if (!zA) zA = last || calc(); anchorSet(zA); };
     c.commit = () => { anchorSet(zA || last); zA = null; sync(); };     // `last` = position before the re-flow, also for non-gesture zoom changes
@@ -770,7 +796,7 @@ const Reader = (() => {
     if (cur.rend) {
       try {
         const cs = getComputedStyle(document.documentElement), v = k => cs.getPropertyValue(k).trim();
-        cur.rend.themes.default({ body: { color: [v('--text'), true], 'line-height': [v('--line-height'), true], 'text-align': [v('--text-align'), true] } });
+        cur.rend.themes.default({ body: { color: [v('--text'), true], 'line-height': [v('--line-height'), true], 'text-align': [v('--text-align'), true], 'font-family': [v('--reader-font') || 'inherit', true] } });
         if (cur.applyEpubFont) cur.applyEpubFont();
         cur.rend.getContents().forEach(ct => { const st = ct.document.getElementById('rl-frame-css'); if (st) st.textContent = frameCss(); });
       } catch (e) {}
@@ -906,7 +932,7 @@ const Reader = (() => {
 
   return {
     open, close, generateCoverForBook, setLongPressDuration, setReadingMode,
-    setMarks, refreshMarks, markKey, updateStyles, applyDisplay, snapshot, goTo, setLanguage,
+    setMarks, refreshMarks, markKey, updateStyles, applyDisplay, snapshot, goTo, setLanguage, pageStep,
     getLongPressDuration: () => lpMs,
     onSelection: f => { cb.select = f; }, onClear: f => { cb.clear = f; }, onBlankTap: f => { cb.blank = f; },
     clearSelection: clearSel, hasSelection: () => !!sel, EDGE

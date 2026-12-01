@@ -129,23 +129,55 @@
 
     <div id="qbar" class="qbar" data-open="false">
       <div id="qbarPanel" class="qbar-panel" role="region" aria-label="Book display settings" hidden>
-        <div class="qrow qlang">
-          <label class="qlabel" for="bookLang" data-i18n="bookLanguage">Book language</label>
-          <select id="bookLang" class="inp qselect" aria-label="Language of this book (source language)"></select>
-        </div>
-        <div class="qrow">
-          <button type="button" class="qbtn qscreen" data-disp-screen="toggle" aria-pressed="false" aria-label="Fullscreen / windowed mode" title="Fullscreen / windowed">
-            <svg class="ic-full" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
-            <svg class="ic-win" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>
-          </button>
-          <span class="qsep" aria-hidden="true"></span>
-          <div class="qgroup" role="group" aria-label="Screen orientation">
-            <button type="button" class="qbtn" data-disp-orient="0" aria-pressed="false" aria-label="Portrait (0°)" title="Portrait (0°)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(0 12 12)"><rect x="7" y="2" width="10" height="20" rx="2"/><circle cx="12" cy="5" r="0.9" fill="currentColor" stroke="none"/><line x1="10" y1="19" x2="14" y2="19" stroke-width="2.6"/></g></svg></button>
-            <button type="button" class="qbtn" data-disp-orient="180" aria-pressed="false" aria-label="Portrait, upside down (180°)" title="Portrait, upside down (180°)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(180 12 12)"><rect x="7" y="2" width="10" height="20" rx="2"/><circle cx="12" cy="5" r="0.9" fill="currentColor" stroke="none"/><line x1="10" y1="19" x2="14" y2="19" stroke-width="2.6"/></g></svg></button>
-            <button type="button" class="qbtn" data-disp-orient="90" aria-pressed="false" aria-label="Landscape, device turned left (90°)" title="Landscape, device turned left (90°)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(-90 12 12)"><rect x="7" y="2" width="10" height="20" rx="2"/><circle cx="12" cy="5" r="0.9" fill="currentColor" stroke="none"/><line x1="10" y1="19" x2="14" y2="19" stroke-width="2.6"/></g></svg></button>
-            <button type="button" class="qbtn" data-disp-orient="270" aria-pressed="false" aria-label="Landscape, device turned right (270°)" title="Landscape, device turned right (270°)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(90 12 12)"><rect x="7" y="2" width="10" height="20" rx="2"/><circle cx="12" cy="5" r="0.9" fill="currentColor" stroke="none"/><line x1="10" y1="19" x2="14" y2="19" stroke-width="2.6"/></g></svg></button>
+        <div class="qrow qmain">
+          <label class="book-language" title="Book language">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <path fill="currentColor" d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/>
+            </svg>
+            <select id="bookLang" class="inp qselect" aria-label="Language of this book (source language)"></select>
+          </label>
+          <div class="orientation-group" role="group" aria-label="Screen orientation">
+            <!-- 1. Rotate Left (Upside Down) -->
+            <button type="button" class="icon-btn" data-orientation="left-upside-down" aria-pressed="false" title="Rotate left (upside down)" aria-label="Rotate left (upside down)">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                <g transform="rotate(180 12 12)">
+                  <path fill-rule="evenodd" clip-rule="evenodd" fill="currentColor" d="M8 1C6.34 1 5 2.34 5 4V20C5 21.66 6.34 23 8 23H16C17.66 23 19 21.66 19 20V4C19 2.34 17.66 1 16 1H8ZM10 3.2C10 2.92 10.22 2.7 10.5 2.7H13.5C13.78 2.7 14 2.92 14 3.2C14 3.48 13.78 3.7 13.5 3.7H10.5C10.22 3.7 10 3.48 10 3.2ZM7.2 5.5H16.8V18H7.2V5.5ZM12 21.8C12.72 21.8 13.3 21.22 13.3 20.5C13.3 19.78 12.72 19.2 12 19.2C11.28 19.2 10.7 19.78 10.7 20.5C10.7 21.22 11.28 21.8 12 21.8Z"/>
+                </g>
+                <path fill="currentColor" d="M9.5 11.5v3l-2-2 2-2v1c1.4 0 2.5 1.1 2.5 2.5h-1c0-.8-.7-1.5-1.5-1.5z"/>
+              </svg>
+            </button>
+            <!-- 2. Rotate Left (Horizontal) -->
+            <button type="button" class="icon-btn" data-orientation="left-horizontal" aria-pressed="false" title="Rotate left (horizontal)" aria-label="Rotate left (horizontal)">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                <path fill-rule="evenodd" clip-rule="evenodd" fill="currentColor" d="M1 8C1 6.34 2.34 5 4 5H20C21.66 5 23 6.34 23 8V16C23 17.66 21.66 19 20 19H4C2.34 19 1 17.66 1 16V8ZM3.2 10C2.92 10 2.7 10.22 2.7 10.5V13.5C2.7 13.78 2.92 14 3.2 14C3.48 14 3.7 13.78 3.7 13.5V10.5C3.7 10.22 3.48 10 3.2 10ZM5.5 7.2H18V16.8H5.5V7.2ZM21.8 12C21.8 11.28 21.22 10.7 20.5 10.7C19.78 10.7 19.2 11.28 19.2 12C19.2 12.72 19.78 13.3 20.5 13.3C21.22 13.3 21.8 12.72 21.8 12Z"/>
+                <path fill="currentColor" d="M10.5 9.5v3l-2-2 2-2v1c1.4 0 2.5 1.1 2.5 2.5h-1c0-.8-.7-1.5-1.5-1.5z"/>
+              </svg>
+            </button>
+            <!-- 3. Auto -->
+            <button type="button" class="icon-btn active" data-orientation="auto" aria-pressed="true" title="Auto orientation" aria-label="Auto orientation">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                <path fill="currentColor" d="M16.48 2.52c3.27 1.55 5.61 4.72 5.97 8.48h1.5C23.44 4.84 18.29 0 12 0l-.66.03 3.81 3.81 1.33-1.32zm-6.25-.77c-.59-.59-1.54-.59-2.12 0L1.75 8.11c-.59.59-.59 1.54 0 2.12l12.02 12.02c.59.59 1.54.59 2.12 0l6.36-6.36c.59-.59.59-1.54 0-2.12L10.23 1.75zm4.6 19.44L2.81 9.17l6.36-6.36 12.02 12.02-6.36 6.36zm-7.31.29C4.25 19.94 1.91 16.76 1.55 13H.05C.56 19.16 5.71 24 12 24l.66-.03-3.81-3.81-1.33 1.32z"/>
+              </svg>
+            </button>
+            <!-- 4. Rotate Right (Horizontal) -->
+            <button type="button" class="icon-btn" data-orientation="right-horizontal" aria-pressed="false" title="Rotate right (horizontal)" aria-label="Rotate right (horizontal)">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                <g transform="rotate(180 12 12)">
+                  <path fill-rule="evenodd" clip-rule="evenodd" fill="currentColor" d="M1 8C1 6.34 2.34 5 4 5H20C21.66 5 23 6.34 23 8V16C23 17.66 21.66 19 20 19H4C2.34 19 1 17.66 1 16V8ZM3.2 10C2.92 10 2.7 10.22 2.7 10.5V13.5C2.7 13.78 2.92 14 3.2 14C3.48 14 3.7 13.78 3.7 13.5V10.5C3.7 10.22 3.48 10 3.2 10ZM5.5 7.2H18V16.8H5.5V7.2ZM21.8 12C21.8 11.28 21.22 10.7 20.5 10.7C19.78 10.7 19.2 11.28 19.2 12C19.2 12.72 19.78 13.3 20.5 13.3C21.22 13.3 21.8 12.72 21.8 12Z"/>
+                </g>
+                <path fill="currentColor" d="M13.5 9.5v3l2-2-2-2v1c-1.4 0-2.5 1.1-2.5 2.5h1c0-.8.7-1.5 1.5-1.5z"/>
+              </svg>
+            </button>
+            <!-- 5. Rotate Right (Upside Down) -->
+            <button type="button" class="icon-btn" data-orientation="right-upside-down" aria-pressed="false" title="Rotate right (upside down)" aria-label="Rotate right (upside down)">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                <g transform="rotate(180 12 12)">
+                  <path fill-rule="evenodd" clip-rule="evenodd" fill="currentColor" d="M8 1C6.34 1 5 2.34 5 4V20C5 21.66 6.34 23 8 23H16C17.66 23 19 21.66 19 20V4C19 2.34 17.66 1 16 1H8ZM10 3.2C10 2.92 10.22 2.7 10.5 2.7H13.5C13.78 2.7 14 2.92 14 3.2C14 3.48 13.78 3.7 13.5 3.7H10.5C10.22 3.7 10 3.48 10 3.2ZM7.2 5.5H16.8V18H7.2V5.5ZM12 21.8C12.72 21.8 13.3 21.22 13.3 20.5C13.3 19.78 12.72 19.2 12 19.2C11.28 19.2 10.7 19.78 10.7 20.5C10.7 21.22 11.28 21.8 12 21.8Z"/>
+                </g>
+                <path fill="currentColor" d="M14.5 11.5v3l2-2-2-2v1c-1.4 0-2.5 1.1-2.5 2.5h1c0-.8.7-1.5 1.5-1.5z"/>
+              </svg>
+            </button>
           </div>
-          <span class="qsep" aria-hidden="true"></span>
           <button type="button" class="qbtn qlock" data-disp-lock aria-pressed="false" aria-label="Lock view (freeze zoom and position)" title="Lock view">
             <svg class="ic-unlocked" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/></svg>
             <svg class="ic-locked" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
@@ -156,6 +188,20 @@
           <input type="range" data-disp="bookZoom" min="0.5" max="4" step="0.01" aria-label="Book zoom">
           <span class="qval" data-disp-val="bookZoom">100%</span>
         </div>
+        <div class="qrow qtap">
+          <span class="qz-label" data-i18n="tapZoneTitle">Menu tap zone</span>
+          <div class="qz-modes" role="group" aria-label="Menu tap zone mode">
+            <button type="button" class="qchip" data-tapzone-mode="center" data-i18n="tapZoneCenter" aria-pressed="true">Center</button>
+            <button type="button" class="qchip" data-tapzone-mode="tb" data-i18n="tapZoneTB" aria-pressed="false">Top/Bottom</button>
+            <button type="button" class="qchip" data-tapzone-mode="lr" data-i18n="tapZoneLR" aria-pressed="false">Left/Right</button>
+          </div>
+        </div>
+        <div class="qrow qslider">
+          <span class="qz-label" data-i18n="tapZoneSize">Zone size</span>
+          <input type="range" min="10" max="60" step="5" data-tapzone-size aria-label="Menu tap zone size">
+          <span class="qval" data-tapzone-size-val>35%</span>
+        </div>
+        <p class="qhint" data-i18n="tapZoneHint">Tap inside the highlighted zone to open this menu; tap anywhere else to turn the page.</p>
       </div>
     </div>
 
@@ -294,6 +340,10 @@
         </div>
       </div>
       <div class="set-row">
+        <span data-i18n="fontFamily">Font family</span>
+        <select id="setFontFamily" class="inp" style="width:auto"></select>
+      </div>
+      <div class="set-row">
         <span data-i18n="align">Align</span>
         <select id="setAlign" class="inp" style="width:auto">
           <option value="left" data-i18n="alignLeft">Left</option>
@@ -311,6 +361,7 @@
         <input id="setLongPress" type="range" min="200" max="1500" step="50" style="flex:1;max-width:200px">
         <span id="lpVal" style="min-width:42px;text-align:right">500</span>
       </div>
+      <div id="fontPreview" class="preview-box" aria-hidden="true"></div>
     </div>
   </div>
 
@@ -349,6 +400,15 @@
       <div class="set-row"><span data-i18n="glossColor">Translation color</span><div class="colorsel" data-colorsel="glossColor"></div></div>
       <div class="set-row"><span data-i18n="lookColor">Looked-up words highlight</span><div class="colorsel" data-colorsel="lookColor"></div></div>
       <div class="set-row"><span data-i18n="vocabColor">Learning list highlight</span><div class="colorsel" data-colorsel="vocabColor"></div></div>
+      <div class="set-row"><span data-i18n="underlineStyle">Underline style</span>
+        <div class="chips">
+          <button type="button" class="chip" data-ul="none" data-i18n="ulNone">None</button>
+          <button type="button" class="chip" data-ul="solid" data-i18n="ulSolid">Solid</button>
+          <button type="button" class="chip" data-ul="dotted" data-i18n="ulDotted">Dotted</button>
+          <button type="button" class="chip" data-ul="dashed" data-i18n="ulDashed">Dashed</button>
+        </div>
+      </div>
+      <div id="vocabPreview" class="preview-box vocab-preview" aria-hidden="true"></div>
     </div>
   </div>
 
@@ -356,16 +416,15 @@
   <div class="card" style="margin-top:12px">
     <div class="set-block">
       <div class="set-label" data-i18n="bookDisplay">Book display</div>
-      <div class="set-row"><span data-i18n="screenMode">Screen mode</span>
-        <div class="chips">
-          <button type="button" class="chip" data-disp-screen="windowed" aria-pressed="false" data-i18n="windowed">Windowed</button>
-          <button type="button" class="chip" data-disp-screen="fullscreen" aria-pressed="false" data-i18n="fullscreen">Fullscreen</button>
-        </div></div>
-      <div class="set-row set-col"><label for="menuTapMode">Reader menu toggle area</label>
-        <select id="menuTapMode" class="inp">
-          <option value="center">Tap the center (default)</option>
-          <option value="edges">Tap the top or bottom</option>
-        </select>
+      <div class="set-row set-col"><span data-i18n="tapZoneTitle">Menu tap zone</span>
+        <div class="chips" role="group" aria-label="Menu tap zone mode">
+          <button type="button" class="chip" data-tapzone-mode="center" data-i18n="tapZoneCenter">Center</button>
+          <button type="button" class="chip" data-tapzone-mode="tb" data-i18n="tapZoneTB">Top/Bottom</button>
+          <button type="button" class="chip" data-tapzone-mode="lr" data-i18n="tapZoneLR">Left/Right</button>
+        </div>
+      </div>
+      <div class="set-row"><span data-i18n="tapZoneSize">Zone size</span>
+        <div class="set-slider"><input type="range" min="10" max="60" step="5" data-tapzone-size aria-label="Menu tap zone size"><span class="qval" data-tapzone-size-val>35%</span></div>
       </div>
       <div class="set-row set-col"><span data-i18n="orientation">Screen orientation</span>
         <div class="chips">
@@ -565,6 +624,7 @@
 <script src="db.js"></script>
 <script src="backup.js"></script>
 <script src="display.js"></script>
+<script src="tapzone.js"></script>
 <script src="power.js"></script>
 <script src="bookmarks.js"></script>
 <script src="reader.js"></script>

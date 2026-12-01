@@ -2,7 +2,6 @@
 /**
  * Display — global book display settings, shared by the reader's quick-settings bar and the Settings tab.
  *
- *   screenMode   'windowed' | 'fullscreen'      Fullscreen API (+ webkit prefix), pseudo-fullscreen fallback (iOS iPhone)
  *   orientation  'auto' | 0 | 90 | 180 | 270    Screen Orientation API lock, CSS rotation fallback (iOS Safari)
  *   bookZoom     0.5 … 4                        scales ONLY the book content (never the app chrome); continuous (0.01 steps)
  *   bookLocked   boolean                        freezes zoom + panning (also blocks pinch gestures)
@@ -11,23 +10,27 @@
  *
  * Any control carrying one of these data attributes is wired automatically and kept in sync, wherever it lives:
  *   [data-disp="bookZoom"]   range input          [data-disp-val="bookZoom"]  value label
- *   [data-disp-screen="toggle|fullscreen|windowed"]          [data-disp-orient="auto|0|90|180|270"]
- *   [data-disp-lock]                                          [data-disp-reset="bookZoom"]
+ *   [data-disp-orient="auto|0|90|180|270"]        (Settings tab chips)
+ *   [data-orientation="left-upside-down|left-horizontal|auto|right-horizontal|right-upside-down"]  (reader bar group)
+ *   [data-disp-lock]                               [data-disp-reset="bookZoom"]
  */
 var Display = (function () {
   'use strict';
 
-  var KEYS = ['screenMode', 'orientation', 'bookZoom', 'bookLocked'];
-  var DEFAULTS = { screenMode: 'windowed', orientation: 'auto', bookZoom: 1, bookLocked: false };
+  var KEYS = ['orientation', 'bookZoom', 'bookLocked'];
+  var DEFAULTS = { orientation: 'auto', bookZoom: 1, bookLocked: false };
   var LIMITS = { bookZoom: [0.5, 4, 0.01] };
   // Screen.orientation.angle values → lock() types. 0° = portrait clockwise … 270° = landscape counter-clockwise.
   var LOCK_TYPE = { 0: 'portrait-primary', 90: 'landscape-primary', 180: 'portrait-secondary', 270: 'landscape-secondary' };
+  // The reader bar's 5-button segmented group: button name → orientation value. Both "upside down" buttons end at
+  // 180°; they differ only in the rotation direction their arrow indicates (turn the device left / right).
+  var ORIENT_BTN = { 'left-upside-down': 180, 'left-horizontal': 90, 'auto': 'auto', 'right-horizontal': 270, 'right-upside-down': 180 };
 
   var S = Object.assign({}, DEFAULTS);
   var subs = [];
   var active = false;            // true while the reader tab is showing (the orientation lock only applies then)
   var lastVisChange = 0;         // when the page last became hidden / visible
-  var lastConfigChange = 0;      // system fullscreen exits happen around it
+  var lastConfigChange = 0;      // around it the system may drop the orientation lock
   var root = document.documentElement;
 
   var clamp = function (v, lo, hi) { return Math.min(hi, Math.max(lo, v)); };
@@ -40,7 +43,6 @@ var Display = (function () {
       return Number(clamp(round(n, L[2]), L[0], L[1]).toFixed(2));
     }
     if (k === 'orientation') return (v === 0 || v === 90 || v === 180 || v === 270) ? v : (/^(0|90|180|270)$/.test(String(v)) ? Number(v) : 'auto');
-    if (k === 'screenMode') return v === 'fullscreen' ? 'fullscreen' : 'windowed';
     if (k === 'bookLocked') return !!v;
     return v;
   }
@@ -48,71 +50,6 @@ var Display = (function () {
   function get() { return Object.assign({}, S); }
   function onChange(fn) { subs.push(fn); }
   function emit(changed, opts) { subs.forEach(function (fn) { try { fn(get(), changed, opts || {}); } catch (e) { console.error('[Display]', e); } }); }
-
-  // ===================== Fullscreen =====================
-  function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
-  function setPseudo(on) { root.classList.toggle('pseudo-fs', !!on); }
-
-  /**
-   * Enters fullscreen. Resolves 'native' | 'pseudo' (no Fullscreen API at all, e.g. iPhone) | 'blocked' (the browser refused
-   * because there was no user gesture — the caller arms a one-shot gesture hook and retries on the next tap).
-   * navigationUI:'hide' asks the browser to keep its own navigation hints out of the way where it honours that.
-   */
-  function enterFullscreen() {
-    var el = root, req = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
-    if (!req) { setPseudo(true); return Promise.resolve('pseudo'); }
-    function call(opts) { return Promise.resolve(opts ? req.call(el, opts) : req.call(el)); }
-    return call({ navigationUI: 'hide' })
-      .catch(function (e) { return e && e.name === 'TypeError' ? call() : Promise.reject(e); })    // options not understood: plain request
-      .then(function () { setPseudo(false); return 'native'; })
-      .catch(function () { return 'blocked'; });
-  }
-
-  function exitFullscreen() {
-    setPseudo(false);
-    if (!fsElement()) return Promise.resolve();
-    var ex = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
-    try { return Promise.resolve(ex && ex.call(document)).catch(function () {}); } catch (e) { return Promise.resolve(); }
-  }
-
-  /** Fullscreen follows the user's choice everywhere (it is NOT left when switching tabs: every re-entry makes the browser show its
-   *  own "viewing full screen" banner). */
-  function applyScreen() {
-    if (S.screenMode !== 'fullscreen') return exitFullscreen();
-    if (fsElement() || root.classList.contains('pseudo-fs')) return Promise.resolve();
-    return enterFullscreen().then(function (m) { if (m === 'blocked') armGesture(); return m; });
-  }
-
-  // The browser only allows fullscreen / orientation lock right after a user gesture. When the system dropped them while the
-  // app was in the background, they are restored at once if possible, otherwise on the very next tap (invisible to the user).
-  var gestureArmed = false;
-  function armGesture() {
-    if (gestureArmed) return; gestureArmed = true;
-    var evs = ['pointerup', 'touchend', 'click', 'keydown'];
-    function fire() {
-      evs.forEach(function (t) { document.removeEventListener(t, fire, true); });
-      gestureArmed = false;
-      reapply(false);
-    }
-    evs.forEach(function (t) { document.addEventListener(t, fire, true); });
-  }
-
-  /** Re-applies the SAVED fullscreen + orientation state (the Settings always show the saved values). */
-  function reapply(silent) {
-    var jobs = [];
-    if (S.screenMode === 'fullscreen' && !fsElement() && !root.classList.contains('pseudo-fs')) jobs.push(applyScreen());
-    if (active && S.orientation !== 'auto') jobs.push(applyOrientation(silent));
-    return Promise.all(jobs);
-  }
-
-  function onFsChange() {
-    if (fsElement() || S.screenMode !== 'fullscreen' || root.classList.contains('pseudo-fs')) return;
-    // Fullscreen ended. Around a visibility change (external dictionary / translator, app switcher) that is the system's doing:
-    // keep the saved choice and restore it on return. Otherwise the user left fullscreen on purpose (system gesture / Back).
-    var system = document.visibilityState === 'hidden' || Date.now() - lastVisChange < 2500 || Date.now() - lastConfigChange < 2500;
-    if (system) { armGesture(); return; }
-    set({ screenMode: 'windowed' });
-  }
 
   // ===================== Orientation =====================
   function currentAngle() {
@@ -130,7 +67,7 @@ var Display = (function () {
     try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (e) {}
   }
 
-  /** Locks to the chosen angle: Screen Orientation API (entering fullscreen first when Chrome requires it), else CSS rotation. */
+  /** Locks to the chosen angle: Screen Orientation API when allowed, else CSS rotation of the reader itself. */
   function applyOrientation(silent) {
     var o = S.orientation;
     if (!active || o === 'auto') { unlockOrientation(); return Promise.resolve('auto'); }
@@ -139,16 +76,30 @@ var Display = (function () {
     if (!(screen.orientation && screen.orientation.lock)) return Promise.resolve(fallback());
     var type = LOCK_TYPE[o];
     return screen.orientation.lock(type).then(function () { return 'api'; }).catch(function () {
-      if (silent) { armGesture(); return 'none'; }                   // not allowed right now (no gesture / not fullscreen): retry on the next tap
-      if (!fsElement() && !root.classList.contains('pseudo-fs')) {
-        // Chrome only allows lock() in fullscreen (outside an installed standalone window)
-        return enterFullscreen().then(function (m) {
-          if (m !== 'native') return fallback();
-          return screen.orientation.lock(type).then(function () { return 'api'; }).catch(fallback);
-        });
-      }
+      if (silent) { armGesture(); return 'none'; }                   // not allowed right now (no gesture): retry on the next tap
       return fallback();
     });
+  }
+
+  // The browser only allows an orientation lock right after a user gesture. When the system dropped it while the
+  // app was in the background, it is restored at once if possible, otherwise on the very next tap (invisible to the user).
+  var gestureArmed = false;
+  function armGesture() {
+    if (gestureArmed) return; gestureArmed = true;
+    var evs = ['pointerup', 'touchend', 'click', 'keydown'];
+    function fire() {
+      evs.forEach(function (t) { document.removeEventListener(t, fire, true); });
+      gestureArmed = false;
+      reapply(false);
+    }
+    evs.forEach(function (t) { document.addEventListener(t, fire, true); });
+  }
+
+  /** Re-applies the SAVED orientation state (the Settings always show the saved values). */
+  function reapply(silent) {
+    var jobs = [];
+    if (active && S.orientation !== 'auto') jobs.push(applyOrientation(silent));
+    return Promise.all(jobs);
   }
 
   // ===================== State =====================
@@ -175,7 +126,6 @@ var Display = (function () {
     if (!any && !opts.persist) return Promise.resolve();
     applyCss();
     var jobs = [];
-    if (changed.screenMode) jobs.push(applyScreen());
     if (changed.orientation) jobs.push(applyOrientation());
     if (opts.transient) { /* system-initiated: show it, keep the saved preference */ }
     else if (!opts.live) KEYS.forEach(function (k) { if (changed[k] || (opts.persist && k in patch)) setSetting(k, S[k]).catch(function () {}); });
@@ -196,18 +146,15 @@ var Display = (function () {
     });
   }
 
-  /**
-   * The reader tab is shown. `fresh` = a book was just opened by a tap: only then fullscreen is (re-)entered if it is the
-   * saved choice and the system had left it; plain tab switches never touch fullscreen (no repeated banner).
-   */
-  function enterReader(fresh) {
+  /** The reader tab is shown: (re-)assert the saved orientation lock. */
+  function enterReader() {
     active = true; applyCss();
-    return Promise.all([fresh ? applyScreen() : Promise.resolve(), applyOrientation()]);
+    return applyOrientation();
   }
-  /** The reader tab is hidden / closed: only the orientation lock is released. Fullscreen stays as the user left it. */
+  /** The reader tab is hidden / closed: the orientation lock is released. */
   function leaveReader() { active = false; unlockOrientation(); return Promise.resolve(); }
 
-  /** Back from another app / the app switcher: re-assert what the system may have dropped (fullscreen, orientation lock, zoom, controls). */
+  /** Back from another app / the app switcher: re-assert what the system may have dropped (orientation lock, zoom, controls). */
   function resume() {
     lastVisChange = Date.now();
     applyCss(); render();
@@ -228,14 +175,14 @@ var Display = (function () {
       var k = el.getAttribute('data-disp-val'); el.textContent = pct(k, S[k]);
     });
     document.querySelectorAll('[data-disp-reset]').forEach(function (el) { el.disabled = S.bookLocked; });
-    document.querySelectorAll('[data-disp-screen]').forEach(function (el) {
-      var m = el.getAttribute('data-disp-screen'), full = S.screenMode === 'fullscreen';
-      if (m === 'toggle') { el.setAttribute('aria-pressed', String(full)); el.classList.toggle('active', full); }
-      else { var on = m === S.screenMode; el.setAttribute('aria-pressed', String(on)); el.classList.toggle('chip-active', on); el.classList.toggle('active', on); }
-    });
     document.querySelectorAll('[data-disp-orient]').forEach(function (el) {
       var v = el.getAttribute('data-disp-orient'), on = String(S.orientation) === v;
       el.setAttribute('aria-pressed', String(on)); el.classList.toggle('active', on); el.classList.toggle('chip-active', on);
+    });
+    document.querySelectorAll('[data-orientation]').forEach(function (el) {
+      var m = ORIENT_BTN[el.getAttribute('data-orientation')];
+      var on = m != null && String(S.orientation) === String(m);
+      el.setAttribute('aria-pressed', String(on)); el.classList.toggle('active', on);
     });
     document.querySelectorAll('[data-disp-lock]').forEach(function (el) {
       el.setAttribute('aria-pressed', String(S.bookLocked));
@@ -255,15 +202,17 @@ var Display = (function () {
       if (el) { var k = el.getAttribute('data-disp'), p = {}; p[k] = el.value; set(p, { persist: true }); }
     });
     document.addEventListener('click', function (e) {
-      var t = e.target.closest && e.target.closest('[data-disp-screen],[data-disp-orient],[data-disp-lock],[data-disp-reset]');
+      var t = e.target.closest && e.target.closest('[data-disp-orient],[data-orientation],[data-disp-lock],[data-disp-reset]');
       if (!t || t.disabled) return;
-      if (t.hasAttribute('data-disp-screen')) {
-        var m = t.getAttribute('data-disp-screen');
-        set({ screenMode: m === 'toggle' ? (S.screenMode === 'fullscreen' ? 'windowed' : 'fullscreen') : m });
-      } else if (t.hasAttribute('data-disp-orient')) {
+      if (t.hasAttribute('data-disp-orient')) {
         var v = t.getAttribute('data-disp-orient'), inBar = !!t.closest('.qbar');
         // in the reader bar, tapping the active rotation again releases the lock
         set({ orientation: inBar && String(S.orientation) === v ? 'auto' : v });
+      } else if (t.hasAttribute('data-orientation')) {
+        var name = t.getAttribute('data-orientation'), val = ORIENT_BTN[name];
+        if (val == null) return;
+        var inBar2 = !!t.closest('.qbar');
+        set({ orientation: inBar2 && String(S.orientation) === String(val) ? 'auto' : val });
       } else if (t.hasAttribute('data-disp-lock')) {
         set({ bookLocked: !S.bookLocked }, { force: true });
       } else if (t.hasAttribute('data-disp-reset')) {
@@ -276,8 +225,6 @@ var Display = (function () {
     window.addEventListener('orientationchange', function () { lastConfigChange = Date.now(); setTimeout(function () { resume(); }, 180); });
     window.addEventListener('resize', function () { lastConfigChange = Date.now(); });
     if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', function () { lastConfigChange = Date.now(); setTimeout(function () { if (active && S.orientation !== 'auto') applyOrientation(true); }, 180); });
-    document.addEventListener('fullscreenchange', onFsChange);
-    document.addEventListener('webkitfullscreenchange', onFsChange);
     render();
   }
 
