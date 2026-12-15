@@ -9,7 +9,9 @@ importScripts('lib/dexie.min.js', 'lib/jszip.min.js', 'lib/fflate.js', 'dictcore
 try { importScripts('lib/xz-decompress.min.js'); } catch (e) { /* optional tier of the offline cache: only .tar.xz needs it */ }
 DictCore.setLibs({ fflate: self.fflate, JSZip: self.JSZip, xz: self['xz-decompress'] });
 
-var CHUNK = 2000;
+// Larger write batches = fewer IndexedDB transactions/commits while importing FreeDict/WikDict archives
+// (hundreds of thousands of rows). Still chunked so progress keeps flowing and terminate() stays immediate.
+var CHUNK = 5000;
 
 function post(stage, pct) { self.postMessage({ type: 'progress', stage: stage, pct: Math.round(pct) }); }
 
@@ -22,8 +24,7 @@ function run(msg) {
   post('read', 2);
   return msg.file.arrayBuffer().then(function (buf) {
     post('unpack', 8);
-    return DictCore.parseFile(new Uint8Array(buf), msg.file.name, function (f) { post('parse', 25 + f * 30); },
-      { src: lang, tgt: String(msg.native || '').toLowerCase() });   // keep only translations into the native language
+    return DictCore.parseFile(new Uint8Array(buf), msg.file.name, function (f) { post('parse', 25 + f * 30); });
   }).then(function (res) {
     meta = res;
     if (!res.entries.length) throw new Error('No dictionary entries were found in this file.');

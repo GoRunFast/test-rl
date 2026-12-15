@@ -7,17 +7,12 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="ReadLigero">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   
   <!-- Browser and Android status bar color matching the icon background -->
+  <meta name="theme-color" content="#F59E0B">
   
   <title>ReadLigero</title>
-  <!-- System bars (status / navigation) follow the system light/dark scheme until the app theme is applied; app.js then keeps
-       these two tags equal to the page background, so the bars blend in instead of showing the icon colour -->
-  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
-  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
-  <meta name="color-scheme" content="light dark">
-  <link id="manifestLink" rel="manifest" href="manifest.json">
+  <link rel="manifest" href="manifest.json">
   <link rel="stylesheet" href="style.css">
 
   <!-- Favicons for desktop and mobile browser tabs -->
@@ -82,7 +77,7 @@
       <path d="M15 18h6" />
     </svg>
   </button>
-  <input id="fileInput" type="file" accept=".pdf,.epub,.fb2,.txt" multiple hidden>
+  <input id="fileInput" type="file" accept=".pdf,.epub,.fb2,.txt,.docx,.md,.markdown" multiple hidden>
 </div>
 
 <!-- ===================== READ ===================== -->
@@ -97,15 +92,18 @@
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
       </button>
       <span id="rtitle" class="rtitle">…</span>
-      <div style="display:flex;gap:2px">
-        <button class="tbtn" id="qbarBtn" aria-label="Display settings" aria-expanded="false" aria-controls="qbarPanel" title="Display settings">
+      <div class="rtb-actions">
+        <!-- Display / zoom settings: opens ONLY from this button, never from the reading area -->
+        <button class="tbtn" id="rsettingsBtn" aria-label="Display settings" aria-expanded="false" aria-controls="settingsPop" title="Display settings">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
         </button>
-        <button class="tbtn" id="bmListBtn" aria-label="Bookmarks list" title="Bookmarks list">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg>
+        <!-- Contents / bookmarks bottom sheet -->
+        <button class="tbtn" id="contentsBtn" aria-label="Contents" aria-haspopup="dialog" title="Contents">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
         </button>
+        <!-- Add bookmark at the current position -->
         <button class="tbtn" id="bmBtn" aria-label="Add bookmark" title="Add bookmark">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
         </button>
       </div>
     </div>
@@ -116,6 +114,8 @@
         <div id="epubWrap" class="epub-wrap" hidden></div>
         <div id="textWrap" class="text-wrap" hidden></div>
       </div>
+      <!-- Visual hint of the active tap zone; fades out shortly after opening a book -->
+      <div id="tapHint" class="tap-hint" hidden aria-hidden="true"></div>
       <div id="readerLoading" class="reader-msg" hidden><div class="spinner"></div><span data-i18n="loading">Loading…</span></div>
       <div id="readerError" class="reader-msg" hidden>
         <p id="readerErrorMsg" class="reader-msg-text"></p>
@@ -124,107 +124,203 @@
           <button id="errBackBtn" class="btn" type="button" data-i18n="back">Back</button>
         </div>
       </div>
+      <!-- Custom right-hand scrollbar (the only reading-position indicator). -->
+      <div id="rscroll" class="rscroll" hidden aria-hidden="true"><div id="rscrollThumb" class="rscroll-thumb"></div></div>
     </div>
-    <div class="rprogress"><span id="rprog"></span></div>
 
-    <div id="qbar" class="qbar" data-open="false">
-      <div id="qbarPanel" class="qbar-panel" role="region" aria-label="Book display settings" hidden>
-        <div class="qrow qmain">
-          <label class="book-language" title="Book language">
-            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-              <path fill="currentColor" d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/>
-            </svg>
-            <select id="bookLang" class="inp qselect" aria-label="Language of this book (source language)"></select>
-          </label>
-          <div class="orientation-group" role="group" aria-label="Screen orientation">
-            <!-- 1. Rotate Left (Upside Down) -->
-            <button type="button" class="icon-btn" data-orientation="left-upside-down" aria-pressed="false" title="Rotate left (upside down)" aria-label="Rotate left (upside down)">
-              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                <g transform="rotate(180 12 12)">
-                  <path fill-rule="evenodd" clip-rule="evenodd" fill="currentColor" d="M8 1C6.34 1 5 2.34 5 4V20C5 21.66 6.34 23 8 23H16C17.66 23 19 21.66 19 20V4C19 2.34 17.66 1 16 1H8ZM10 3.2C10 2.92 10.22 2.7 10.5 2.7H13.5C13.78 2.7 14 2.92 14 3.2C14 3.48 13.78 3.7 13.5 3.7H10.5C10.22 3.7 10 3.48 10 3.2ZM7.2 5.5H16.8V18H7.2V5.5ZM12 21.8C12.72 21.8 13.3 21.22 13.3 20.5C13.3 19.78 12.72 19.2 12 19.2C11.28 19.2 10.7 19.78 10.7 20.5C10.7 21.22 11.28 21.8 12 21.8Z"/>
-                </g>
-                <path fill="currentColor" d="M9.5 11.5v3l-2-2 2-2v1c1.4 0 2.5 1.1 2.5 2.5h-1c0-.8-.7-1.5-1.5-1.5z"/>
-              </svg>
+    <!-- Ultra-compact display-settings panel. Opens only from the top-bar button; mutually exclusive with #bottomProg.
+         ONE horizontal row on every screen width: groups + both sliders side by side (never wrapping into a second
+         row; on very narrow viewports the single row scrolls horizontally). -->
+    <div id="settingsPop" class="settings-pop" role="region" aria-label="Book display settings">
+      <div class="sp-row sp-single">
+        <!-- Левая группа: настройки текста -->
+        <div class="sp-grp sp-grp-text">
+          <div class="dd-wrap">
+            <button type="button" class="chip sm" id="spLangBtn" aria-haspopup="menu" aria-expanded="false" aria-label="Book language" title="Book language">
+              <span id="spLangCode">EN</span>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </button>
-            <!-- 2. Rotate Left (Horizontal) -->
-            <button type="button" class="icon-btn" data-orientation="left-horizontal" aria-pressed="false" title="Rotate left (horizontal)" aria-label="Rotate left (horizontal)">
-              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                <path fill-rule="evenodd" clip-rule="evenodd" fill="currentColor" d="M1 8C1 6.34 2.34 5 4 5H20C21.66 5 23 6.34 23 8V16C23 17.66 21.66 19 20 19H4C2.34 19 1 17.66 1 16V8ZM3.2 10C2.92 10 2.7 10.22 2.7 10.5V13.5C2.7 13.78 2.92 14 3.2 14C3.48 14 3.7 13.78 3.7 13.5V10.5C3.7 10.22 3.48 10 3.2 10ZM5.5 7.2H18V16.8H5.5V7.2ZM21.8 12C21.8 11.28 21.22 10.7 20.5 10.7C19.78 10.7 19.2 11.28 19.2 12C19.2 12.72 19.78 13.3 20.5 13.3C21.22 13.3 21.8 12.72 21.8 12Z"/>
-                <path fill="currentColor" d="M10.5 9.5v3l-2-2 2-2v1c1.4 0 2.5 1.1 2.5 2.5h-1c0-.8-.7-1.5-1.5-1.5z"/>
-              </svg>
-            </button>
-            <!-- 3. Auto -->
-            <button type="button" class="icon-btn active" data-orientation="auto" aria-pressed="true" title="Auto orientation" aria-label="Auto orientation">
-              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                <path fill="currentColor" d="M16.48 2.52c3.27 1.55 5.61 4.72 5.97 8.48h1.5C23.44 4.84 18.29 0 12 0l-.66.03 3.81 3.81 1.33-1.32zm-6.25-.77c-.59-.59-1.54-.59-2.12 0L1.75 8.11c-.59.59-.59 1.54 0 2.12l12.02 12.02c.59.59 1.54.59 2.12 0l6.36-6.36c.59-.59.59-1.54 0-2.12L10.23 1.75zm4.6 19.44L2.81 9.17l6.36-6.36 12.02 12.02-6.36 6.36zm-7.31.29C4.25 19.94 1.91 16.76 1.55 13H.05C.56 19.16 5.71 24 12 24l.66-.03-3.81-3.81-1.33 1.32z"/>
-              </svg>
-            </button>
-            <!-- 4. Rotate Right (Horizontal) -->
-            <button type="button" class="icon-btn" data-orientation="right-horizontal" aria-pressed="false" title="Rotate right (horizontal)" aria-label="Rotate right (horizontal)">
-              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                <g transform="rotate(180 12 12)">
-                  <path fill-rule="evenodd" clip-rule="evenodd" fill="currentColor" d="M1 8C1 6.34 2.34 5 4 5H20C21.66 5 23 6.34 23 8V16C23 17.66 21.66 19 20 19H4C2.34 19 1 17.66 1 16V8ZM3.2 10C2.92 10 2.7 10.22 2.7 10.5V13.5C2.7 13.78 2.92 14 3.2 14C3.48 14 3.7 13.78 3.7 13.5V10.5C3.7 10.22 3.48 10 3.2 10ZM5.5 7.2H18V16.8H5.5V7.2ZM21.8 12C21.8 11.28 21.22 10.7 20.5 10.7C19.78 10.7 19.2 11.28 19.2 12C19.2 12.72 19.78 13.3 20.5 13.3C21.22 13.3 21.8 12.72 21.8 12Z"/>
-                </g>
-                <path fill="currentColor" d="M13.5 9.5v3l2-2-2-2v1c-1.4 0-2.5 1.1-2.5 2.5h1c0-.8.7-1.5 1.5-1.5z"/>
-              </svg>
-            </button>
-            <!-- 5. Rotate Right (Upside Down) -->
-            <button type="button" class="icon-btn" data-orientation="right-upside-down" aria-pressed="false" title="Rotate right (upside down)" aria-label="Rotate right (upside down)">
-              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                <g transform="rotate(180 12 12)">
-                  <path fill-rule="evenodd" clip-rule="evenodd" fill="currentColor" d="M8 1C6.34 1 5 2.34 5 4V20C5 21.66 6.34 23 8 23H16C17.66 23 19 21.66 19 20V4C19 2.34 17.66 1 16 1H8ZM10 3.2C10 2.92 10.22 2.7 10.5 2.7H13.5C13.78 2.7 14 2.92 14 3.2C14 3.48 13.78 3.7 13.5 3.7H10.5C10.22 3.7 10 3.48 10 3.2ZM7.2 5.5H16.8V18H7.2V5.5ZM12 21.8C12.72 21.8 13.3 21.22 13.3 20.5C13.3 19.78 12.72 19.2 12 19.2C11.28 19.2 10.7 19.78 10.7 20.5C10.7 21.22 11.28 21.8 12 21.8Z"/>
-                </g>
-                <path fill="currentColor" d="M14.5 11.5v3l2-2-2-2v1c-1.4 0-2.5 1.1-2.5 2.5h1c0-.8.7-1.5 1.5-1.5z"/>
-              </svg>
-            </button>
+            <div class="dd-menu lang-menu" id="spLangMenu" role="menu" aria-label="Book language"></div>
           </div>
-          <button type="button" class="qbtn qlock" data-disp-lock aria-pressed="false" aria-label="Lock view (freeze zoom and position)" title="Lock view">
-            <svg class="ic-unlocked" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/></svg>
-            <svg class="ic-locked" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+
+          <div class="dd-wrap">
+            <button type="button" class="chip sm font-dd-btn" id="spFontBtn" aria-haspopup="menu" aria-expanded="false" aria-label="Book font" title="Book font">
+              <span id="spFontCur">System</span>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="dd-menu font-menu" id="spFontMenu" role="menu" aria-label="Book font"></div>
+          </div>
+
+
+          <div class="dd-wrap">
+            <button type="button" class="chip sm" id="spAlignBtn" aria-haspopup="menu" aria-expanded="false" aria-label="Text alignment" title="Text alignment">
+              <span class="al-cur" id="spAlignIco" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="15" y2="12"/><line x1="3" y1="18" x2="18" y2="18"/>
+                </svg>
+              </span>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+
+            <div class="dd-menu" id="spAlignMenu" role="menu" aria-label="Text alignment">
+              <button type="button" class="dd-item" data-align="left" role="menuitemradio" aria-checked="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="15" y2="12"/><line x1="3" y1="18" x2="18" y2="18"/>
+                </svg>
+                <span data-i18n="alignLeft">Left</span>
+              </button>
+
+              <button type="button" class="dd-item" data-align="center" role="menuitemradio" aria-checked="false">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="3" y1="6" x2="21" y2="6"/><line x1="6" y1="12" x2="18" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/>
+                </svg>
+                <span data-i18n="alignCenter">Center</span>
+              </button>
+
+              <button type="button" class="dd-item" data-align="right" role="menuitemradio" aria-checked="false">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="3" y1="6" x2="21" y2="6"/><line x1="9" y1="12" x2="21" y2="12"/><line x1="6" y1="18" x2="21" y2="18"/>
+                </svg>
+                <span data-i18n="alignRight">Right</span>
+              </button>
+
+              <button type="button" class="dd-item" data-align="justify" role="menuitemradio" aria-checked="false">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
+                </svg>
+                <span data-i18n="alignJustify">Justify</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Правая группа: настройки экрана -->
+        <div class="sp-grp sp-grp-screen">
+          <div class="dd-wrap">
+            <button type="button" class="chip sm" id="oBtnSet" aria-haspopup="menu" aria-expanded="false" aria-label="Screen orientation" title="Screen orientation">
+              <span class="o-cur" id="oIcoSet" aria-hidden="true"></span>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="dd-menu right-align" id="oMenuSet" role="menu" aria-label="Screen orientation"></div>
+          </div>
+
+          <div class="dd-wrap">
+            <button type="button" class="chip sm" id="tzBtn" aria-haspopup="menu" aria-expanded="false" aria-label="Active tap zone" title="Active tap zone">
+              <span class="tz-cur" id="tzIco" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="4" y="2" width="16" height="20" rx="2.5"/>
+                  <rect x="8" y="7" width="8" height="10" rx="1" fill="currentColor" fill-opacity="0.3"/>
+                </svg>
+              </span>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+
+            <div class="dd-menu right-align" id="tzMenu" role="menu" aria-label="Active tap zone">
+              <button type="button" class="dd-item" data-value="center" role="menuitemradio" aria-checked="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="4" y="2" width="16" height="20" rx="2.5"/>
+                  <rect x="8" y="7" width="8" height="10" rx="1" fill="currentColor" fill-opacity="0.3"/>
+                </svg>
+                <span data-i18n="tapZoneCenter">Center</span>
+              </button>
+
+              <button type="button" class="dd-item" data-value="topbot" role="menuitemradio" aria-checked="false">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="4" y="2" width="16" height="20" rx="2.5"/>
+                  <path d="M4.5 7.5h15M4.5 16.5h15"/>
+                  <rect x="5" y="3" width="14" height="4.5" rx="1" fill="currentColor" fill-opacity="0.3" stroke="none"/>
+                  <rect x="5" y="16.5" width="14" height="4.5" rx="1" fill="currentColor" fill-opacity="0.3" stroke="none"/>
+                </svg>
+                <span data-i18n="tapZoneTopBot">Top/Bot</span>
+              </button>
+
+              <button type="button" class="dd-item" data-value="sides" role="menuitemradio" aria-checked="false">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="4" y="2" width="16" height="20" rx="2.5"/>
+                  <path d="M8.5 2.5v19M15.5 2.5v19"/>
+                  <rect x="5" y="3" width="3.5" height="18" rx="1" fill="currentColor" fill-opacity="0.3" stroke="none"/>
+                  <rect x="15.5" y="3" width="3.5" height="18" rx="1" fill="currentColor" fill-opacity="0.3" stroke="none"/>
+                </svg>
+                <span data-i18n="tapZoneSides">Sides</span>
+              </button>
+            </div>
+          </div>
+
+          <button type="button" class="chip sm lock-btn" data-disp-lock aria-pressed="false" aria-label="Lock horizontal scroll" title="Lock horizontal scroll">
+            <svg class="ic-unlocked" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
+            <svg class="ic-locked" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
           </button>
         </div>
-        <div class="qrow qslider">
-          <svg class="qicon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+
+        <!-- Слайдеры (масштаб книги / размер активной зоны) — в той же единственной строке -->
+        <div class="sp-slider">
+          <svg class="qicon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
           <input type="range" data-disp="bookZoom" min="0.5" max="4" step="0.01" aria-label="Book zoom">
           <span class="qval" data-disp-val="bookZoom">100%</span>
         </div>
-        <div class="qrow qtap">
-          <span class="qz-label" data-i18n="tapZoneTitle">Menu tap zone</span>
-          <div class="qz-modes" role="group" aria-label="Menu tap zone mode">
-            <button type="button" class="qchip" data-tapzone-mode="center" data-i18n="tapZoneCenter" aria-pressed="true">Center</button>
-            <button type="button" class="qchip" data-tapzone-mode="tb" data-i18n="tapZoneTB" aria-pressed="false">Top/Bottom</button>
-            <button type="button" class="qchip" data-tapzone-mode="lr" data-i18n="tapZoneLR" aria-pressed="false">Left/Right</button>
-          </div>
+        <div class="sp-slider">
+          <svg class="qicon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>
+          <input type="range" id="zoneSize" min="10" max="60" step="5" aria-label="Active tap-zone size">
+          <span class="qval" id="zoneSizeVal">30%</span>
         </div>
-        <div class="qrow qslider">
-          <span class="qz-label" data-i18n="tapZoneSize">Zone size</span>
-          <input type="range" min="10" max="60" step="5" data-tapzone-size aria-label="Menu tap zone size">
-          <span class="qval" data-tapzone-size-val>35%</span>
-        </div>
-        <p class="qhint" data-i18n="tapZoneHint">Tap inside the highlighted zone to open this menu; tap anywhere else to turn the page.</p>
       </div>
     </div>
 
-    <div id="selPopup" class="sel-popup" hidden>
-      <button class="sel-btn" data-action="internal" title="Internal dictionary">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-      </button>
-      <button class="sel-btn" data-action="external" title="External dictionary">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-      </button>
-      <button class="sel-btn" data-action="translator" title="Translator">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14h6"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
-      </button>
-      <button class="sel-btn" data-action="add" title="Add to vocabulary">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
-      </button>
-      <button class="sel-btn" data-action="copy" title="Copy">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-      </button>
-      <button class="sel-btn" data-action="share" title="Share">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/></svg>
+
+    <!-- Reading-progress panel. Toggled ONLY by tapping the active tap zone; mutually exclusive with #settingsPop. -->
+    <div id="bottomProg" class="bottom-progress" role="region" aria-label="Reading progress">
+      <input type="range" id="progRange" min="1" max="1" value="1" aria-label="Reading progress">
+      <span class="page-counter" id="pageCounter">— / —</span>
+      <div class="dd-wrap">
+        <button type="button" class="chip sm" id="oBtnBot" aria-haspopup="menu" aria-expanded="false" aria-label="Screen orientation" title="Screen orientation">
+          <span class="o-cur" id="oIcoBot" aria-hidden="true"></span>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="dd-menu right-align" id="oMenuBot" role="menu" aria-label="Screen orientation"></div>
+      </div>
+      <button type="button" class="chip sm lock-btn" data-disp-lock aria-pressed="false" aria-label="Lock horizontal scroll" title="Lock horizontal scroll">
+        <svg class="ic-unlocked" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
+        <svg class="ic-locked" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
       </button>
     </div>
+
+<div id="selPopup" class="sel-popup" hidden>
+      <button class="sel-btn" data-action="internal" title="Internal dictionary">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+      </button>
+      <button class="sel-btn" data-action="external" title="External dictionary">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15.929 10.563A14.5 14.5 0 0 1 12 22a1 1 0 0 1 0-20 15 15 0 0 1 .68.768"/>
+          <path d="M21.92 10.734A10 10 0 0 1 12 22a14.5 14.5 0 0 1 0-20 10 10 0 0 1 1.266.08"/>
+          <path d="M22 12H2"/>
+          <path d="M16.5 1.5h6v6"/>
+          <path d="M15.5 8.5 22.5 1.5"/>
+        </svg>
+      </button>
+      <button class="sel-btn" data-action="translator" title="Translator">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="2" width="13" height="13" rx="3"></rect>
+          <path d="M5.5 6.5h6"></path>
+          <path d="M8.5 5v1.5"></path>
+          <path d="M6.5 11.5c1.5-1 2.7-2.5 3-5"></path>
+          <path d="M7.5 8c1 1.5 2.2 2.7 3.5 3.5"></path>
+          <path d="M15 9h5a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-5"></path>
+          <path d="M13.5 18.5 16 12.5l2.5 6"></path>
+          <path d="M14.3 17h3.4"></path>
+        </svg>
+      </button>
+      <button class="sel-btn" data-action="add" title="Add to vocabulary">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"></path></svg>
+      </button>
+      <button class="sel-btn" data-action="copy" title="Copy">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg>
+      </button>
+      <button class="sel-btn" data-action="share" title="Share">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"></line><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"></line></svg>
+      </button>
+    </div>
+
+
   </div>
 </div>
 
@@ -311,6 +407,7 @@
     <div id="quizFooter" class="quiz-footer"></div>
   </div>
 </div>
+<!-- ===================== SETTINGS ===================== -->
 
 <!-- ===================== SETTINGS ===================== -->
 <div id="tab-settings" class="view" hidden>
@@ -318,30 +415,91 @@
     <h2 class="title" data-i18n="settings">Settings</h2>
   </div>
 
-  <div class="card">
-    <div class="set-block">
-      <div class="set-label" data-i18n="language">Interface language</div>
-      <select id="setLang" class="inp"></select>
-      <div class="set-label" data-i18n="nativeLanguage" style="margin-top:14px">Native language</div>
-      <select id="setNative" class="inp"></select>
-      <div class="hint" data-i18n="nativeHint">Translations (external translators and dictionaries) go into this language. Set the language of each book in the reader: display settings → Book language.</div>
+  <!-- ============ 1. THEME (отдельный блок сверху) ============ -->
+  <div class="set-card set-theme-card">
+    <div class="set-card-title" data-i18n="theme">Theme</div>
+    <div class="set-row set-row-center">
+      <div class="theme-swatches" role="group" aria-label="Theme">
+        <button type="button" class="theme-swatch" data-theme="light" aria-label="Light" aria-pressed="false"><span>Aa</span></button>
+        <button type="button" class="theme-swatch" data-theme="sepia" aria-label="Sepia" aria-pressed="false"><span>Aa</span></button>
+        <button type="button" class="theme-swatch" data-theme="dark" aria-label="Dark" aria-pressed="false"><span>Aa</span></button>
+        <button type="button" class="theme-swatch" data-theme="amoled" aria-label="AMOLED" aria-pressed="false"><span>Aa</span></button>
+      </div>
     </div>
   </div>
 
-  <div class="card" style="margin-top:12px">
-    <div class="set-block">
-      <div class="set-label" data-i18n="fontSettings">Font settings</div>
+  <!-- ============ 2. LANGUAGES & DICTIONARIES ============ -->
+  <div class="set-card">
+    <div class="set-card-title" data-i18n="languagesDictionaries">Languages &amp; Dictionaries</div>
+
+    <!-- Interface language — плоский селект, всегда видим -->
+    <div class="set-row">
+      <span data-i18n="language">Interface language</span>
+      <select id="setLang" class="inp set-inline-select"></select>
+    </div>
+
+    <!-- Native language — плоский селект -->
+    <div class="set-row">
+      <span data-i18n="nativeLanguage">Native language</span>
+      <select id="setNative" class="inp set-inline-select"></select>
+    </div>
+    <div class="hint set-hint-row" data-i18n="nativeHint">Translations (external translators and dictionaries) go into this language. Set the language of each book in the reader: display settings → Book language.</div>
+
+    <!-- Study languages — аккордеон (список языков) -->
+    <div class="set-nav" data-sub="subStudy" role="button" tabindex="0">
+      <span class="set-nav-label" data-i18n="studyLanguages">Study languages</span>
+      <span class="set-nav-right">
+        <span class="set-nav-value" id="studyLangSummary" data-i18n="noLanguages">No languages yet.</span>
+        <button type="button" class="chip sm" id="addLanguageBtn" data-i18n="addLanguageShort">+ Add</button>
+        <span class="set-caret" aria-hidden="true"></span>
+      </span>
+    </div>
+    <div class="set-sub" id="subStudy" hidden>
+      <div id="langList"></div>
+    </div>
+    <!-- Dictionaries & translators — перенесены в langModal -->
+  </div>
+
+  <!-- ============ 3. READER & TEXT VIEW ============ -->
+  <div class="set-card">
+    <div class="set-card-title" data-i18n="readerTextView">Reader &amp; Text view</div>
+
+    <!-- 3.1 Live preview — в самом начале блока -->
+    <div class="set-preview" id="livePreview" aria-live="polite">
+      <div class="set-preview-label" data-i18n="previewLabel">Live preview</div>
+      <p class="set-preview-text">
+        The morning was
+        <span class="pv-vocab" data-pv="vocab">quiet</span>
+        and the streets were
+        <span class="pv-look" data-pv="look">empty</span>,
+        <span class="pv-gloss-wrap">
+          <span class="pv-gloss">тихий</span>
+          <span class="pv-word">serene</span>
+        </span>
+        light filled the room.
+      </p>
+    </div>
+
+    <!-- 3.2 Typography & Layout (аккордеон) -->
+    <button type="button" class="set-nav" data-sub="subType" aria-expanded="false">
+      <span class="set-nav-label" data-i18n="typographyLayout">Typography &amp; Layout</span>
+      <span class="set-nav-right">
+        <span class="set-nav-value" id="typeSummary">18 pt • Left • 1.6x • System</span>
+        <span class="set-caret" aria-hidden="true"></span>
+      </span>
+    </button>
+    <div class="set-sub" id="subType" hidden>
+      <div class="set-row">
+        <span data-i18n="fontFamily">Font</span>
+        <select id="fontFamilySet" class="inp" style="width:auto;max-width:190px"></select>
+      </div>
       <div class="set-row">
         <span data-i18n="fontSize">Size</span>
         <div class="chips fs-ctrl">
-          <button class="chip" id="fsMinus">A−</button>
+          <button class="chip" id="fsMinus" type="button">A−</button>
           <span id="fsVal" class="fs-val">18</span>
-          <button class="chip" id="fsPlus">A+</button>
+          <button class="chip" id="fsPlus" type="button">A+</button>
         </div>
-      </div>
-      <div class="set-row">
-        <span data-i18n="fontFamily">Font family</span>
-        <select id="setFontFamily" class="inp" style="width:auto"></select>
       </div>
       <div class="set-row">
         <span data-i18n="align">Align</span>
@@ -353,113 +511,91 @@
       </div>
       <div class="set-row">
         <span data-i18n="lineHeight">Line spacing</span>
-        <input id="setLineHeight" type="range" min="1.2" max="2.4" step="0.1" style="flex:1;max-width:200px">
+        <input id="setLineHeight" type="range" min="1.2" max="2.4" step="0.1" style="flex:1;max-width:180px">
         <span id="lhVal" style="min-width:32px;text-align:right">1.6</span>
       </div>
-      <div class="set-row">
-        <span data-i18n="longPress">Long-Press Duration (ms)</span>
-        <input id="setLongPress" type="range" min="200" max="1500" step="50" style="flex:1;max-width:200px">
-        <span id="lpVal" style="min-width:42px;text-align:right">500</span>
-      </div>
-      <div id="fontPreview" class="preview-box" aria-hidden="true"></div>
     </div>
-  </div>
 
-  <div class="card" style="margin-top:12px">
-    <div class="set-block">
-      <div class="set-label" data-i18n="readingMode">Reading mode</div>
-      <div class="chips">
-        <button class="chip" data-mode="page" data-i18n="modePage">Page</button>
-        <button class="chip" data-mode="scroll" data-i18n="modeScroll">Scroll</button>
-      </div>
-    </div>
-  </div>
-
-  <div class="card" style="margin-top:12px">
-    <div class="set-block">
-      <div class="set-label" data-i18n="theme">Theme</div>
-      <div class="chips">
-        <button class="chip" data-theme="light" data-i18n="themeLight">Light</button>
-        <button class="chip" data-theme="sepia" data-i18n="themeSepia">Sepia</button>
-        <button class="chip" data-theme="dark" data-i18n="themeDark">Dark</button>
-        <button class="chip" data-theme="amoled" data-i18n="themeAmoled">AMOLED</button>
-      </div>
-    </div>
-  </div>
-
-
-  <!-- Vocabulary highlighting + interlinear gloss -->
-  <div class="card" style="margin-top:12px">
-    <div class="set-block">
-      <div class="set-label" data-i18n="vocabHighlight">Vocabulary highlighting</div>
-      <div class="set-row"><span data-i18n="glossShow">Translation above saved words</span><button type="button" role="switch" class="switch" id="glossOn" data-switch="glossOn" aria-checked="true" aria-label="Show translation above saved words"><span class="switch-knob"></span></button></div>
-      <div class="set-row"><span data-i18n="hlVocabSwitch">Highlight words added to vocabulary</span><button type="button" role="switch" class="switch" data-switch="hlVocab" aria-checked="false" aria-label="Highlight words added to vocabulary"><span class="switch-knob"></span></button></div>
-      <div class="set-row"><span data-i18n="hlLookSwitch">Highlight looked-up words (not in vocabulary)</span><button type="button" role="switch" class="switch" data-switch="hlLook" aria-checked="false" aria-label="Highlight looked-up words"><span class="switch-knob"></span></button></div>
+    <!-- 3.3 Highlight & translation style (аккордеон) -->
+    <button type="button" class="set-nav" data-sub="subStyle" aria-expanded="false">
+      <span class="set-nav-label" data-i18n="translationStyle">Highlight &amp; translation style</span>
+      <span class="set-nav-right">
+        <span class="set-nav-value" id="styleSummary">55% • Amber / Blue</span>
+        <span class="set-caret" aria-hidden="true"></span>
+      </span>
+    </button>
+    <div class="set-sub" id="subStyle" hidden>
       <div class="set-row"><span data-i18n="glossSize">Translation font size</span>
         <div class="stepper" data-stepper="glossSize" role="group" aria-label="Translation font size"><button type="button" data-step="-1" aria-label="Decrease">−</button><output class="stepper-val"></output><button type="button" data-step="1" aria-label="Increase">+</button></div></div>
       <div class="set-row"><span data-i18n="glossColor">Translation color</span><div class="colorsel" data-colorsel="glossColor"></div></div>
       <div class="set-row"><span data-i18n="lookColor">Looked-up words highlight</span><div class="colorsel" data-colorsel="lookColor"></div></div>
       <div class="set-row"><span data-i18n="vocabColor">Learning list highlight</span><div class="colorsel" data-colorsel="vocabColor"></div></div>
-      <div class="set-row"><span data-i18n="underlineStyle">Underline style</span>
-        <div class="chips">
-          <button type="button" class="chip" data-ul="none" data-i18n="ulNone">None</button>
-          <button type="button" class="chip" data-ul="solid" data-i18n="ulSolid">Solid</button>
-          <button type="button" class="chip" data-ul="dotted" data-i18n="ulDotted">Dotted</button>
-          <button type="button" class="chip" data-ul="dashed" data-i18n="ulDashed">Dashed</button>
-        </div>
+    </div>
+
+    <!-- 3.4 Translation above saved words (плоский switch) -->
+    <div class="set-row">
+      <span data-i18n="glossShow">Translation above saved words</span>
+      <button type="button" role="switch" class="switch" id="glossOn" aria-checked="true" aria-label="Show translation above saved words"><span class="switch-knob"></span></button>
+    </div>
+
+    <!-- 3.5 Reading mode (плоский сегмент) -->
+    <div class="set-row">
+      <span data-i18n="readingMode">Reading mode</span>
+      <div class="seg" role="group" aria-label="Reading mode">
+        <button type="button" class="seg-btn" data-mode="page" data-i18n="modePage">Page</button>
+        <button type="button" class="seg-btn" data-mode="scroll" data-i18n="modeScroll">Scroll</button>
       </div>
-      <div id="vocabPreview" class="preview-box vocab-preview" aria-hidden="true"></div>
+    </div>
+
+    <!-- 3.6 Screen orientation (плоский ряд — НЕ скрыт в подменю) -->
+    <div class="set-row set-row-orient">
+      <span data-i18n="orientation">Screen orientation</span>
+      <div class="orient-grid" role="group" aria-label="Screen orientation">
+        <button type="button" class="o-opt" data-disp-orient="0" aria-pressed="false" aria-label="Portrait (0°)"></button>
+        <button type="button" class="o-opt" data-disp-orient="90" aria-pressed="false" aria-label="Landscape, right (90°)"></button>
+        <button type="button" class="o-opt" data-disp-orient="180" aria-pressed="false" aria-label="Portrait, reversed (180°)"></button>
+        <button type="button" class="o-opt" data-disp-orient="270" aria-pressed="false" aria-label="Landscape, left (270°)"></button>
+      </div>
+    </div>
+
+    <!-- Book zoom — оставлен как отдельный слайдер (часть "Screen orientation & Zoom") -->
+    <div class="set-row">
+      <span data-i18n="bookZoom">Book zoom</span>
+      <div class="set-slider">
+        <input type="range" data-disp="bookZoom" min="0.5" max="4" step="0.01" aria-label="Book zoom">
+        <span class="qval" data-disp-val="bookZoom">100%</span>
+        <button type="button" class="chip" data-disp-reset="bookZoom" aria-label="Reset zoom">↺</button>
+      </div>
+    </div>
+
+    <!-- 3.7 Lock view (плоский switch) -->
+    <div class="set-row">
+      <span data-i18n="lockView">Lock view</span>
+      <button type="button" role="switch" class="switch" data-disp-lock aria-checked="false" aria-pressed="false" aria-label="Lock view"><span class="switch-knob"></span></button>
+    </div>
+
+    <!-- 3.8 Long-Press Duration (плоский степпер) -->
+    <div class="set-row">
+      <span data-i18n="longPress">Long-Press Duration (ms)</span>
+      <div class="stepper" data-stepper="longPressMs" role="group" aria-label="Long-press duration"><button type="button" data-step="-1" aria-label="Decrease">−</button><output class="stepper-val"></output><button type="button" data-step="1" aria-label="Increase">+</button></div>
     </div>
   </div>
 
-  <!-- Global book display defaults (same state as the Reader's bottom bar) -->
-  <div class="card" style="margin-top:12px">
-    <div class="set-block">
-      <div class="set-label" data-i18n="bookDisplay">Book display</div>
-      <div class="set-row set-col"><span data-i18n="tapZoneTitle">Menu tap zone</span>
-        <div class="chips" role="group" aria-label="Menu tap zone mode">
-          <button type="button" class="chip" data-tapzone-mode="center" data-i18n="tapZoneCenter">Center</button>
-          <button type="button" class="chip" data-tapzone-mode="tb" data-i18n="tapZoneTB">Top/Bottom</button>
-          <button type="button" class="chip" data-tapzone-mode="lr" data-i18n="tapZoneLR">Left/Right</button>
-        </div>
-      </div>
-      <div class="set-row"><span data-i18n="tapZoneSize">Zone size</span>
-        <div class="set-slider"><input type="range" min="10" max="60" step="5" data-tapzone-size aria-label="Menu tap zone size"><span class="qval" data-tapzone-size-val>35%</span></div>
-      </div>
-      <div class="set-row set-col"><span data-i18n="orientation">Screen orientation</span>
-        <div class="chips">
-          <button type="button" class="chip" data-disp-orient="auto" aria-pressed="false" data-i18n="orientAuto">Auto</button>
-          <button type="button" class="chip chip-ico" data-disp-orient="0" aria-pressed="false" aria-label="Portrait (0°)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(0 12 12)"><rect x="7" y="2" width="10" height="20" rx="2"/><circle cx="12" cy="5" r="0.9" fill="currentColor" stroke="none"/><line x1="10" y1="19" x2="14" y2="19" stroke-width="2.6"/></g></svg></button><button type="button" class="chip chip-ico" data-disp-orient="180" aria-pressed="false" aria-label="Portrait, upside down (180°)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(180 12 12)"><rect x="7" y="2" width="10" height="20" rx="2"/><circle cx="12" cy="5" r="0.9" fill="currentColor" stroke="none"/><line x1="10" y1="19" x2="14" y2="19" stroke-width="2.6"/></g></svg></button><button type="button" class="chip chip-ico" data-disp-orient="90" aria-pressed="false" aria-label="Landscape, device turned left (90°)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(-90 12 12)"><rect x="7" y="2" width="10" height="20" rx="2"/><circle cx="12" cy="5" r="0.9" fill="currentColor" stroke="none"/><line x1="10" y1="19" x2="14" y2="19" stroke-width="2.6"/></g></svg></button><button type="button" class="chip chip-ico" data-disp-orient="270" aria-pressed="false" aria-label="Landscape, device turned right (270°)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(90 12 12)"><rect x="7" y="2" width="10" height="20" rx="2"/><circle cx="12" cy="5" r="0.9" fill="currentColor" stroke="none"/><line x1="10" y1="19" x2="14" y2="19" stroke-width="2.6"/></g></svg></button>
-        </div></div>
-      <div class="set-row"><span data-i18n="bookZoom">Book zoom</span>
-        <div class="set-slider"><input type="range" data-disp="bookZoom" min="0.5" max="4" step="0.01" aria-label="Book zoom"><span class="qval" data-disp-val="bookZoom">100%</span><button type="button" class="chip" data-disp-reset="bookZoom" aria-label="Reset zoom">↺</button></div></div>
-      <div class="set-row"><span data-i18n="lockView">Lock view</span>
-        <button type="button" role="switch" class="switch" data-disp-lock aria-checked="false" aria-pressed="false" aria-label="Lock view"><span class="switch-knob"></span></button></div>
-    </div>
-  </div>
-
-
-  <div class="card" style="margin-top:12px">
-    <div class="set-block">
-      <div class="set-label" data-i18n="sysTitle">Reading &amp; system</div>
-      <div class="set-row"><span data-i18n="keepAwake">Keep the screen awake while reading</span><button type="button" role="switch" class="switch" data-switch="keepAwake" aria-checked="false" aria-label="Keep the screen awake while reading"><span class="switch-knob"></span></button></div>
-      <div class="set-row"><span data-i18n="keepAlive">Keep the app alive in the background</span><button type="button" role="switch" class="switch" data-switch="keepAlive" aria-checked="false" aria-label="Keep the app alive in the background"><span class="switch-knob"></span></button></div>
-      <div class="hint" data-i18n="keepAliveHint">Holds a background lock while a book is open and reopens the book if the system closed the app. The OS can still end the app when memory is short; position and progress are saved continuously.</div>
-      <div class="set-row"><span data-i18n="floatApps">Open dictionary / translator apps in a floating or split-screen window</span><button type="button" role="switch" class="switch" data-switch="floatApps" aria-checked="false" aria-label="Open external apps in a floating window"><span class="switch-knob"></span></button></div>
-      <div class="hint" data-i18n="floatHint">Android only, best effort: asks for a window next to the reader. Not every phone, app or Chrome version allows it. Translator apps open from the share sheet.</div>
-      <div class="set-row"><span data-i18n="immersiveInstall">Hide the system bars when the installed app starts</span><button type="button" role="switch" class="switch" data-switch="immersiveInstall" aria-checked="false" aria-label="Hide the system bars when the installed app starts"><span class="switch-knob"></span></button></div>
-      <div class="hint" data-i18n="immersiveHint">Avoids the browser’s “viewing full screen” banner. Takes effect after the app is reinstalled / updated by the browser. In this mode the Fullscreen / Windowed switch has no effect.</div>
-      <div id="powerHint" class="hint"></div>
-    </div>
-  </div>
-
-  <div class="card" style="margin-top:12px">
-    <div class="set-block">
-      <div class="set-label" data-i18n="backupTitle">Backup &amp; storage</div>
+  <!-- ============ 4. BACKUP & STORAGE ============ -->
+  <div class="set-card">
+    <div class="set-card-title" data-i18n="backupStorage">Backup &amp; Storage</div>
+    <button type="button" class="set-nav set-status" data-sub="subData" aria-expanded="false">
+      <span class="set-nav-label" data-i18n="dataManagement">Data Management</span>
+      <span class="set-nav-right">
+        <span class="set-nav-value set-badge" id="storageBadge">checking…</span>
+        <span class="set-caret" aria-hidden="true"></span>
+      </span>
+    </button>
+    <div class="set-sub" id="subData" hidden>
       <div class="set-row"><span data-i18n="offlineStatus">Offline mode</span><span id="offlineStatus" class="muted">checking…</span></div>
       <div class="set-row"><span data-i18n="storageInfo">Storage</span><span id="persistStatus" class="muted">checking…</span></div>
       <div class="set-row"><span data-i18n="storageUsed">Used</span><span id="storageUsage" class="muted">—</span></div>
-      <div class="chips" style="margin-top:10px">
+      <div class="chips" style="margin-top:12px">
         <button type="button" class="btn" id="offlineBtn" data-i18n="offlineCheck">Check offline files</button>
         <button type="button" class="btn" id="persistBtn" data-i18n="persistRequest">Protect my data</button>
         <button type="button" class="btn" id="exportBtn" data-i18n="exportBackup">Export backup</button>
@@ -470,15 +606,20 @@
     </div>
   </div>
 
-  <div class="card" style="margin-top:12px">
-    <div class="set-block">
-      <div class="set-label" data-i18n="studyLanguages">Study languages</div>
-      <div id="langList"></div>
-      <button class="btn accent" id="addLanguageBtn" style="margin-top:12px" data-i18n="addLanguage">+ Add language</button>
+  <!-- ============ 5. DANGER ZONE (Reset) ============ -->
+  <div class="set-card set-danger">
+    <div class="set-card-title" data-i18n="dangerZone">Danger zone</div>
+    <div class="set-row">
+      <div class="set-danger-text">
+        <span data-i18n="resetAllSettings">Reset all settings to defaults</span>
+        <div class="hint" data-i18n="resetAllHint">This restores appearance, languages and reading preferences. Books, words and bookmarks are not affected.</div>
+      </div>
+      <button type="button" class="btn btn-danger" id="resetSettingsBtn" data-i18n="resetAll">Reset…</button>
     </div>
   </div>
-
 </div>
+
+
 
 <!-- ===================== BOOK DICTIONARY VIEW ===================== -->
 <div id="tab-dict" class="view" hidden>
@@ -499,27 +640,89 @@
 </div>
 
 <!-- ===================== LANGUAGE MODAL ===================== -->
-<div id="langModal" class="modal" hidden onclick="if(event.target===this) window.__closeLangModal()">
-  <div class="modal-box" onclick="event.stopPropagation()">
-    <h3 style="margin:0 0 12px" data-i18n="newLanguage">New language</h3>
-    <label class="lbl" for="lCode" data-i18n="languageName">Language</label>
-    <select id="lCode" class="inp"></select>
-    <label class="lbl" for="lDict" data-i18n="internalDictionary">Internal dictionary</label>
-    <input id="lDict" type="file" class="inp">
-    <div class="hint" data-i18n="dictFormatsHint">WikDict or FreeDict (StarDict: .zip, .tar.xz) or a local .tsv: Word&lt;TAB&gt;Transcription&lt;TAB&gt;Translation</div>
-    <div id="lDictInfo" class="hint"></div>
-    <div id="lDictProg" class="prog" hidden><div class="prog-bar"><span id="lDictBar"></span></div><div id="lDictTxt" class="prog-txt"></div></div>
-    <label class="lbl" for="lExtDictSel" data-i18n="externalDict">External dictionary</label>
-    <select id="lExtDictSel" class="inp"></select>
-    <input id="lExtDict" class="inp ext-custom" placeholder="myapp://lookup?q={word}" autocomplete="off" hidden>
-    <label class="lbl" for="lExtTransSel" data-i18n="externalTranslator">External translator</label>
-    <select id="lExtTransSel" class="inp"></select>
-    <input id="lExtTrans" class="inp ext-custom" placeholder="https://translate.example.com/?q={text}" autocomplete="off" hidden>
-    <div class="hint" data-i18n="placeholderHint">Placeholders: {word} or {text}, {from}, {to}</div>
-    <div style="display:flex;gap:8px;margin-top:16px">
-      <button id="langSave" class="btn accent" style="flex:1" type="button" data-i18n="save">Save</button>
-      <button id="langCancel" class="btn" style="flex:1" type="button"
-        onclick="window.__closeLangModal()" data-i18n="cancel">Cancel</button>
+<div id="langModal" class="modal" hidden>
+  <div class="modal-box lang-modal-box">
+    <h3 class="modal-title" data-i18n="languageTitle">Language</h3>
+
+    <!-- ============ 1. Выбор языка ============ -->
+    <label class="fld">
+      <span data-i18n="languageName">Language</span>
+      <select id="lCode" class="inp"></select>
+    </label>
+
+    <!-- ============ 2. Internal dictionary ============ -->
+    <div class="lang-section">
+      <div class="lang-section-title" data-i18n="internalDictionaryTitle">Internal dictionary</div>
+      <label class="fld">
+        <span data-i18n="internalDictionary">Dictionary file</span>
+        <input id="lDict" type="file" accept=".zip,.tar,.tar.xz,.tar.gz,.tgz,.tsv,.json,.csv,.txt">
+      </label>
+      <div id="lDictInfo" class="hint"></div>
+      <div id="lDictProg" class="prog" hidden>
+        <div class="prog-bar" id="lDictBar"></div>
+        <div class="prog-txt" id="lDictTxt"></div>
+      </div>
+    </div>
+
+    <!-- ============ 3. Online dictionary ============ -->
+    <div class="lang-section">
+      <div class="lang-section-title" data-i18n="onlineDictionaryTitle">Online dictionary</div>
+
+      <label class="fld">
+        <span data-i18n="onlineService">Service</span>
+        <select id="langOnlineService" class="inp"></select>
+      </label>
+
+      <label class="fld">
+        <span data-i18n="urlTemplate">URL template</span>
+        <div class="lang-url-row">
+          <input id="langOnlineUrl" class="inp" type="text" spellcheck="false" autocomplete="off"
+                 placeholder="https://translate.google.com/?sl={from}&tl={to}&text={text}">
+          <button type="button" class="chip" id="langOnlineReset" data-i18n-title="reset" data-i18n-aria="reset" title="Reset" aria-label="Reset">↺</button>
+        </div>
+      </label>
+      <div class="hint" data-i18n="placeholderHint">Placeholders: {word} or {text}, {from}, {to}</div>
+    </div>
+
+    <!-- ============ 4. External app ============ -->
+    <div class="lang-section">
+      <div class="lang-section-title" data-i18n="externalAppTitle">External app</div>
+
+      <label class="fld">
+        <span data-i18n="externalApp">Application</span>
+        <select id="langExtApp" class="inp"></select>
+      </label>
+
+      <label class="fld">
+        <span data-i18n="urlTemplate">URL template</span>
+        <div class="lang-url-row">
+          <input id="langExtAppUrl" class="inp" type="text" spellcheck="false" autocomplete="off"
+                 placeholder="yandextranslate://translate?text={text}&lang={from}-{to}">
+          <button type="button" class="chip" id="langExtAppReset" data-i18n-title="reset" data-i18n-aria="reset" title="Reset" aria-label="Reset">↺</button>
+        </div>
+      </label>
+      <div class="hint" data-i18n="placeholderHint">Placeholders: {word} or {text}, {from}, {to}</div>
+    </div>
+
+    <!-- ============ 4b. Dictionaries & translators: editable URL templates per study language ============ -->
+    <div class="lang-section">
+      <div class="lang-section-title">Dictionaries &amp; translators</div>
+      <div id="dictManageList"></div>
+      <div class="hint" data-i18n="dictManageHint">Edit the URL template of the online dictionary or the URI scheme of an external app.</div>
+    </div>
+
+    <!-- ⚠️ Скрытые поля-транспорт для существующей bindLangModal()/langSave.
+         НЕ удалять и не переименовывать. -->
+    <div class="lang-hidden-fields" aria-hidden="true">
+      <select id="lExtDictSel" tabindex="-1"></select>
+      <input id="lExtDict" type="text" tabindex="-1">
+      <select id="lExtTransSel" tabindex="-1"></select>
+      <input id="lExtTrans" type="text" tabindex="-1">
+    </div>
+
+    <div class="modal-actions">
+      <button type="button" class="btn" data-i18n="cancel" onclick="__closeLangModal()">Cancel</button>
+      <button type="button" class="btn accent" id="langSave" data-i18n="save">Save</button>
     </div>
   </div>
 </div>
@@ -538,16 +741,20 @@
   </div>
 </div>
 
-<!-- ===================== BOOKMARKS LIST SHEET ===================== -->
-<div id="bmSheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="bmTitle">
-  <div class="sheet-backdrop" id="bmBackdrop"></div>
-  <div class="sheet-panel" tabindex="-1">
-    <div class="sheet-grab" aria-hidden="true"></div>
-    <div class="sheet-head">
-      <div class="ds-title"><div id="bmTitle" class="ds-word" style="font-size:20px"><span data-i18n="bookmarks">Bookmarks</span> <span id="bmCount" class="muted"></span></div></div>
-      <button type="button" class="tbtn" id="bmClose" aria-label="Close"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+<!-- ===================== CONTENTS / BOOKMARKS BOTTOM SHEET ===================== -->
+<div id="tocSheet" class="sheet" hidden role="dialog" aria-modal="true" aria-label="Contents">
+  <div class="sheet-backdrop" id="tocBackdrop"></div>
+  <div class="sheet-panel toc-panel" id="tocPanel">
+    <div class="sheet-grab" id="tocGrab" aria-hidden="true"></div>
+    <div class="toc-head">
+      <div class="toc-tabs" role="tablist">
+        <button type="button" class="toc-tab active" id="tocTabContents" role="tab" aria-selected="true" aria-controls="tocBodyContents" data-i18n="contents">Contents</button>
+        <button type="button" class="toc-tab" id="tocTabBookmarks" role="tab" aria-selected="false" aria-controls="tocBodyBookmarks" data-i18n="bookmarks">Bookmarks</button>
+      </div>
+      <button type="button" class="tbtn" id="tocClose" aria-label="Close"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
     </div>
-    <div id="bmBody" class="ds-body"></div>
+    <div id="tocBodyContents" class="toc-body" role="tabpanel"></div>
+    <div id="tocBodyBookmarks" class="toc-body" hidden role="tabpanel"></div>
   </div>
 </div>
 
@@ -557,8 +764,6 @@
     <h3 style="margin:0 0 12px" data-i18n="newWord">New word</h3>
     <label class="lbl" data-i18n="wordField">Word</label>
     <input id="wForeign" class="inp" autocomplete="off">
-    <label class="lbl" for="wTranscription" data-i18n="fieldTranscription">Transcription</label>
-    <input id="wTranscription" class="inp" autocomplete="off" placeholder="[ˈeksəmpl]">
     <label class="lbl" data-i18n="translationField">Translation</label>
     <input id="wTranslation" class="inp" autocomplete="off" placeholder="-">
     <label class="lbl" data-i18n="contextField">Context (sentence)</label>
@@ -614,9 +819,9 @@
 <script src="lib/fflate.js"></script>
 
 <!-- application modules (order matters) -->
+<script src="languages.js"></script>
 <script src="i18n.js"></script>
 <script src="ui.js"></script>
-<script src="customselect.js"></script>
 <script src="dictcore.js"></script>
 <script src="dbschema.js"></script>
 <script src="quiz.js"></script>
@@ -624,9 +829,6 @@
 <script src="db.js"></script>
 <script src="backup.js"></script>
 <script src="display.js"></script>
-<script src="tapzone.js"></script>
-<script src="power.js"></script>
-<script src="bookmarks.js"></script>
 <script src="reader.js"></script>
 <script src="app.js"></script>
 </body>

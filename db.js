@@ -46,7 +46,54 @@ function saveBook(file) {
 function listBooks() { return db.books.orderBy('lastOpenedAt').reverse().toArray(); }
 function getBook(id) { return db.books.get(Number(id)); }
 function getBookFile(id) { return db.files.get(Number(id)); }
-function getProgress(id) { return db.progress.get(Number(id)); }
+
+// ===================== READING PROGRESS: localStorage fast path =====================
+/* Reading progress is kept in TWO stores:
+   - IndexedDB (authoritative, survives browser data clean-up when storage is persistent)
+   - localStorage, keyed by book ID (with the title kept inside the record for reference).
+   The localStorage copy is written on EVERY page turn — synchronously, before any debounce —
+   so the position survives even a hard kill of the app. getProgress() returns the newer copy. */
+var PROGRESS_LS_KEY = 'readligero.progress.v1';
+var PROGRESS_LS_MAX = 60;
+
+function lsProgressAll() {
+  try { return JSON.parse(localStorage.getItem(PROGRESS_LS_KEY) || '{}') || {}; } catch (e) { return {}; }
+}
+
+/** Synchronous localStorage-only save (page turns / backgrounding). Never throws. */
+function saveProgressLS(id, patch, title) {
+  try {
+    var all = lsProgressAll(), k = String(Number(id));
+    var rec = Object.assign({}, all[k]);
+    for (var p in patch) if (patch.hasOwnProperty(p) && p !== '__page') rec[p] = patch[p];
+    rec.title = title || rec.title || '';
+    rec.updatedAt = Date.now();
+    all[k] = rec;
+    var keys = Object.keys(all);
+    if (keys.length > PROGRESS_LS_MAX) {           // bound the map: drop the oldest records
+      keys.sort(function (a, b) { return (all[a].updatedAt || 0) - (all[b].updatedAt || 0); });
+      keys.slice(0, keys.length - PROGRESS_LS_MAX).forEach(function (kk) { delete all[kk]; });
+    }
+    localStorage.setItem(PROGRESS_LS_KEY, JSON.stringify(all));
+  } catch (e) {}
+  return Promise.resolve();
+}
+
+function getProgress(id) {
+  var bid = Number(id);
+  var ls = lsProgressAll()[String(bid)] || null;
+  return db.progress.get(bid).then(function (p) {
+    // prefer the fresher copy (localStorage is written on every page turn)
+    if (ls && (!p || (ls.updatedAt || 0) >= (p.updatedAt || 0))) {
+      var rec = Object.assign({ bookId: bid, percentage: 0, location: 1 }, p || {}, ls);
+      rec.bookId = bid;
+      return rec;
+    }
+    return p || (ls ? Object.assign({ bookId: bid, percentage: 0, location: 1 }, ls, { bookId: bid }) : undefined);
+  }).catch(function () {
+    return ls ? Object.assign({ bookId: bid, percentage: 0, location: 1 }, ls, { bookId: bid }) : undefined;
+  });
+}
 
 function saveProgress(id, patch) {
   var bid = Number(id);
@@ -55,6 +102,7 @@ function saveProgress(id, patch) {
     for (var k in patch) if (patch.hasOwnProperty(k)) p[k] = patch[k];
     p.updatedAt = Date.now();
     return db.progress.put(p).then(function () {
+      saveProgressLS(bid, patch);                  // keep the localStorage copy in sync too
       return db.books.update(bid, { lastOpenedAt: Date.now() });
     });
   });
@@ -81,20 +129,19 @@ function deleteBook(id) {
 }
 
 function listBookmarks() { return db.bookmarks.orderBy('createdAt').reverse().toArray(); }
-/** pos = the reader position at that moment ({ location, frac } | { cfi } | { tp, tf } + percentage): enough to jump back exactly. */
-function addBookmark(bookId, label, percentage, cfi, pos) {
+/** extra: optional exact-position fields (page/location, frac, tp, tf) stored alongside the percentage. */
+function addBookmark(bookId, label, percentage, cfi, extra) {
   var bid = Number(bookId);
   return db.books.get(bid).then(function (b) {
-    return db.bookmarks.add({
+    var rec = {
       bookId: bid, bookTitle: b ? b.title : 'Unknown',
-      label: label, percentage: percentage || 0,
-      cfi: cfi || null, pos: pos || null, createdAt: Date.now()
-    });
-  });
-}
-function listBookmarksForBook(bookId) {
-  return db.bookmarks.where('bookId').equals(Number(bookId)).toArray().then(function (a) {
-    return a.sort(function (x, y) { return (y.createdAt || 0) - (x.createdAt || 0); });
+      label: label || '', percentage: Number(percentage) || 0,
+      cfi: cfi || null, createdAt: Date.now()
+    };
+    if (extra && typeof extra === 'object') {
+      for (var k in extra) if (extra.hasOwnProperty(k) && !(k in rec) && extra[k] != null) rec[k] = extra[k];
+    }
+    return db.bookmarks.add(rec);
   });
 }
 function removeBookmark(id) { return db.bookmarks.delete(Number(id)); }
@@ -113,7 +160,6 @@ function addWord(data) {
     translation: String(data.translation || '').trim() || '-',
     context: String(data.context || '').trim() || '-',
     sentenceTranslation: String(data.sentenceTranslation || '').trim() || '-',
-    transcription: String(data.transcription || '').trim(),
     langCode: String(data.langCode || 'en').toLowerCase(),
     bookId: (data.bookId != null) ? Number(data.bookId) : null,
     createdAt: now,
@@ -149,16 +195,21 @@ function listLookups(bookId) { return db.lookups.where('bookId').equals(Number(b
 function listLanguages() { return db.languages.orderBy('code').toArray(); }
 function getLanguage(code) { return db.languages.where('code').equals(String(code || '').toLowerCase()).first(); }
 
-/** data: { code, externalDict, externalTranslator, extDict:{preset,custom}, extTrans:{preset,custom} } */
+/** data: { code, externalDict, externalTranslator, extDict:{preset,custom}, extTrans:{preset,custom},
+ *          online:{preset,custom,via}, app:{preset,custom,via} } */
 function addLanguage(data) {
-  return db.languages.add({
+  var row = {
     code: String(data.code || '').toLowerCase().trim(),
     externalDict: String(data.externalDict || '').trim(),
     externalTranslator: String(data.externalTranslator || '').trim(),
     extDict: data.extDict || null,
     extTrans: data.extTrans || null,
     createdAt: Date.now()
-  });
+  };
+  // New records keep the two dialog rows independently; legacy callers simply omit these fields.
+  if ('online' in data) row.online = data.online || null;
+  if ('app' in data) row.app = data.app || null;
+  return db.languages.add(row);
 }
 function updateLanguage(id, patch) { return db.languages.update(Number(id), patch); }
 
@@ -172,18 +223,30 @@ function deleteLanguage(id) {
         return db.dictionaries.where('langCode').equals(l.code).delete();
       });
     });
-  });
+  }).then(function (r) { invalidateDictCache(); return r; });
 }
 
 // ===================== DICTIONARIES (indexed; imported by dictworker.js) =====================
 function getDictionaryMeta(langCode) { return db.dictionaries.where('langCode').equals(langCode).first(); }
+
+/** Per-session cache of "a dictionary exists for this language" — one tiny table lookup once, then zero
+ *  IndexedDB round-trips on every word tap. Invalidated after an import (app.js) or a language delete. */
+var dictHasCache = {};
+function invalidateDictCache() { dictHasCache = {}; }
+function hasDictionary(lang) {
+  if (dictHasCache[lang]) return Promise.resolve(true);
+  return getDictionaryMeta(lang).then(function (d) {
+    if (d) dictHasCache[lang] = true;
+    return !!d;
+  });
+}
 
 function deleteDictionary(langCode) {
   return db.transaction('rw', db.dictionaries, db.dictEntries, function () {
     return db.dictEntries.where('lang').equals(langCode).delete().then(function () {
       return db.dictionaries.where('langCode').equals(langCode).delete();
     });
-  });
+  }).then(function (r) { invalidateDictCache(); return r; });
 }
 
 /**
@@ -191,17 +254,15 @@ function deleteDictionary(langCode) {
  * Order: exact normalized key → simple variants (possessive, hyphen/space, elision) → accent-insensitive index.
  * Every step is an index lookup (O(log n)); synonym rows (.syn) are followed once.
  */
-function lookupEntries(langCode, word, target) {
+function lookupEntries(langCode, word) {
   var lang = String(langCode || '').toLowerCase();
   var cands = DictCore.candidates(word);
   if (!cands[0]) return Promise.resolve(null);
 
-  // `target` (native language): only translations into it are returned (explanations in the source language are dropped)
-  var pack = function (r) { return { key: r.key, entries: target ? DictCore.filterEntries(r.e, lang, target) : r.e }; };
   function resolve(row) {
     if (!row) return null;
-    if (row.e) return pack(row);
-    if (row.ref) return db.dictEntries.get([lang, row.ref]).then(function (r) { return r && r.e ? pack(r) : null; });
+    if (row.e) return { key: row.key, entries: row.e };
+    if (row.ref) return db.dictEntries.get([lang, row.ref]).then(function (r) { return r && r.e ? { key: r.key, entries: r.e } : null; });
     return null;
   }
   function byKey(i) {
@@ -213,10 +274,10 @@ function lookupEntries(langCode, word, target) {
     var fold = DictCore.norm(cands[i]).fold;
     return db.dictEntries.where('[lang+fold]').equals([lang, fold]).first().then(resolve).then(function (hit) { return hit || byFold(i + 1); });
   }
-  return db.dictEntries.where('lang').equals(lang).limit(1).count().then(function (n) { return n ? byKey(0) : null; });
+  return hasDictionary(lang).then(function (n) { return n ? byKey(0) : null; });
 }
 
 /** Short gloss (string) for pre-filling forms, or null when the word is unknown. */
-function lookupWord(langCode, word, target) {
-  return lookupEntries(langCode, word, target).then(function (r) { return r ? (DictCore.shortGloss(r.entries) || null) : null; });
+function lookupWord(langCode, word) {
+  return lookupEntries(langCode, word).then(function (r) { return r ? (DictCore.shortGloss(r.entries) || null) : null; });
 }

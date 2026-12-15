@@ -14,11 +14,20 @@ const Reader = (() => {
   // CMaps + standard fonts are shipped locally (and precached by the service worker) so every PDF renders offline
   const PDF_ASSETS = { cMapUrl: 'lib/cmaps/', cMapPacked: true, standardFontDataUrl: 'lib/standard_fonts/' };
 
-  let lpMs = 500, mode = 'scroll', cur = null, seq = 0, sel = null, timer = 0;
+  let lpMs = 500, mode = 'scroll', cur = null, seq = 0, sel = null, timer = 0, pinchFocal = null;
   const cb = {}; // select / clear / blank callbacks
 
   const setLongPressDuration = ms => { lpMs = Math.max(200, Math.min(2000, Number(ms) || 500)); };
   const EDGE = 72;   // px: a tap this close to the top / bottom of the screen belongs to the toolbars, not to the text
+    /** Переводит экранные координаты клика (clientX, clientY) в систему координат повёрнутого body */
+  function toAppPoint(x, y) {
+    const rot = document.documentElement.dataset.cssRotate;
+    if (rot === '90') return { x: y, y: window.innerWidth - x };
+    if (rot === '270') return { x: window.innerHeight - y, y: x };
+    if (rot === '180') return { x: window.innerWidth - x, y: window.innerHeight - y };
+    return { x, y };
+  }
+
   const setReadingMode = m => { mode = m === 'page' ? 'page' : 'scroll'; };
 
   // ===================== Vocabulary marks =====================
@@ -38,23 +47,26 @@ const Reader = (() => {
     if (!root) return;
     clearMarks(root);
     if (!marks.vocab.size && !marks.looked.size) return;
-    const doc = root.ownerDocument, tw = doc.createTreeWalker(root, 4), nodes = [];
+    const doc = root.ownerDocument, tw = doc.createTreeWalker(root, 4), nodes = [], W = /[\p{L}\p{M}\p{N}'’]+/gu;
     let n; while ((n = tw.nextNode())) if (n.data.trim()) nodes.push(n);
     for (const node of nodes) {
-      const hits = [];
-      for (const [a, b] of wordRanges(node.data)) {
-        const k = markKey(node.data.slice(a, b));
+      const hits = []; let m; W.lastIndex = 0;
+      while ((m = W.exec(node.data))) {
+        const raw = m[0], core = raw.replace(/^['’]+|['’]+$/g, ''), k = markKey(core);
         if (!k) continue;
         const inVocab = marks.vocab.has(k);
         if (!inVocab && !marks.looked.has(k)) continue;
-        hits.push([a, b, inVocab ? 'vocab' : 'look', inVocab ? marks.vocab.get(k) : '']);
+        const a = m.index + (raw.length - raw.replace(/^['’]+/, '').length);
+        hits.push([a, a + core.length, inVocab ? 'vocab' : 'look', inVocab ? marks.vocab.get(k) : '']);
       }
       for (let i = hits.length - 1; i >= 0; i--) { // reverse: earlier offsets stay valid after each split
         const [a, b, kind, tr] = hits[i], r = doc.createRange(), sp = doc.createElement('span');
-        r.setStart(node, a); r.setEnd(node, b);
         sp.className = 'rt-mark rt-' + kind;
         if (tr) sp.dataset.tr = tr;
-        r.surroundContents(sp);
+        try {
+          r.setStart(node, a); r.setEnd(node, b);
+          r.surroundContents(sp);
+        } catch (e) { sp.replaceWith(...sp.childNodes); }   // stale/partial range (EPUB re-flow): keep the text intact
       }
     }
   }
@@ -70,34 +82,13 @@ const Reader = (() => {
   }
 
   // ===================== Sentence / word parsing =====================
-  // Words of languages written without spaces (Chinese, Japanese, Thai, Khmer, Lao, Myanmar) come from Intl.Segmenter, which
-  // is locale-aware: the book language is passed in (setLanguage). Space-delimited languages use the same segmenter for taps
-  // and a plain letter-run scan for the vocabulary marks.
-  const mkSeg = lang => {
-    try { return typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(lang || undefined, { granularity: 'word' }) : null; }
-    catch (e) { try { return typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'word' }) : null; } catch (_) { return null; } }
-  };
-  let SEG = mkSeg();
-  const SPACELESS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
-  /** Language of the open book (ISO code) → better word boundaries for zh / ja / th … */
-  const setLanguage = code => { SEG = mkSeg(code); };
-  /** [start,end) of every word of `t`. */
-  function wordRanges(t) {
-    const out = [];
-    if (SEG && SPACELESS.test(t)) { for (const g of SEG.segment(t)) if (g.isWordLike) out.push([g.index, g.index + g.segment.length]); return out; }
-    const W = /[\p{L}\p{M}\p{N}'’]+/gu; let m;
-    while ((m = W.exec(t))) {
-      const raw = m[0], lead = raw.length - raw.replace(/^['’]+/, '').length, core = raw.replace(/^['’]+|['’]+$/g, '');
-      if (core) out.push([m.index + lead, m.index + lead + core.length]);
-    }
-    return out;
-  }
+  const SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'word' }) : null;
   const ABBR = /^(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|e\.g|i\.e|fig|no|vol|inc|ltd|co|cf|al|approx|dept|est)$/i;
   const CLOSER = /["'»”’)\]]/;
 
   /** Word [start,end) around caret offset `i` in `t`, or null. Windowed so huge text nodes stay fast. */
   function wordBounds(t, i) {
-    const lo = Math.max(0, i - 200), s = t.slice(lo, Math.min(t.length, i + 200)), p = i - lo, L = /[\p{L}\p{N}]/u;
+    const lo = Math.max(0, i - 80), s = t.slice(lo, Math.min(t.length, i + 80)), p = i - lo, L = /[\p{L}\p{N}]/u;
     const k = p < s.length && L.test(s[p]) ? p : p > 0 && L.test(s[p - 1]) ? p - 1 : -1;
     if (k < 0) return null;
     if (SEG) {
@@ -180,7 +171,9 @@ const Reader = (() => {
     while (b > a && /\s/.test(f.text[b - 1])) b--;
     const s = pointOf(f, a, false), e = pointOf(f, b, true);
     if (!s || !e || a >= b) return null;
-    const r = f.map[0].n.ownerDocument.createRange(); r.setStart(s.n, s.o); r.setEnd(e.n, e.o); return r;
+    try {
+      const r = f.map[0].n.ownerDocument.createRange(); r.setStart(s.n, s.o); r.setEnd(e.n, e.o); return r;
+    } catch (err) { return null; }                      // node was re-rendered / detached: no stale range
   }
 
   // ===================== Coordinate mapping (viewport point -> text) =====================
@@ -192,10 +185,24 @@ const Reader = (() => {
     return n && n.nodeType === 3 ? { n, o } : null;
   }
   const hit = (r, x, y, p = 6) => [...r.getClientRects()].some(k => x >= k.left - p && x <= k.right + p && y >= k.top - p && y <= k.bottom + p);
+
+  /** DOM Range for a caret at (x,y) of `doc` (both browser APIs); null when the point hits no text. */
+  function caretRange(doc, x, y) {
+    try {
+      if (doc.caretRangeFromPoint) return doc.caretRangeFromPoint(x, y);
+      if (doc.caretPositionFromPoint) {
+        const p = doc.caretPositionFromPoint(x, y);
+        if (p) { const r = doc.createRange(); r.setStart(p.offsetNode, p.offset); return r; }
+      }
+    } catch (e) {}
+    return null;
+  }
   const union = (a, b) => {
     const r = a.cloneRange();
-    if (b.compareBoundaryPoints(0, a) < 0) r.setStart(b.startContainer, b.startOffset); // START_TO_START
-    if (b.compareBoundaryPoints(2, a) > 0) r.setEnd(b.endContainer, b.endOffset);       // END_TO_END
+    try {
+      if (b.compareBoundaryPoints(0, a) < 0) r.setStart(b.startContainer, b.startOffset); // START_TO_START
+      if (b.compareBoundaryPoints(2, a) > 0) r.setEnd(b.endContainer, b.endOffset);       // END_TO_END
+    } catch (e) { /* detached node after an EPUB re-flow */ }
     return r;
   };
 
@@ -206,8 +213,10 @@ const Reader = (() => {
   function pick(doc, x, y, kind, loose) {
     const c = caretAt(doc, x, y); if (!c) return null;
     const wb = wordBounds(c.n.data, c.o), w = doc.createRange();
-    if (!wb) { if (!loose) return null; w.setStart(c.n, c.o); w.collapse(true); return w; }
-    w.setStart(c.n, wb[0]); w.setEnd(c.n, wb[1]);
+    try {
+      if (!wb) { if (!loose) return null; w.setStart(c.n, Math.min(c.o, c.n.data.length)); w.collapse(true); return w; }
+      w.setStart(c.n, Math.min(wb[0], c.n.data.length)); w.setEnd(c.n, Math.min(wb[1], c.n.data.length));
+    } catch (e) { return null; }                       // node was replaced by an EPUB re-render
     if (!loose && !hit(w, x, y)) return null;
     if (kind !== 'sentence') return w;
     const f = flatten(scopeOf(c.n)), i = idxOf(f, c.n, wb[0]);
@@ -220,7 +229,7 @@ const Reader = (() => {
   function clearSel() {
     clearTimeout(timer);
     if (!sel) return;
-    wipe(sel.win); sel = null; hideHandles();
+    wipe(sel.win); sel = null;
     if (cb.clear) cb.clear();
   }
 
@@ -245,52 +254,8 @@ const Reader = (() => {
     if (!rs.length) return;
     const f0 = rs[0], l0 = rs[rs.length - 1];
     if (cb.select) cb.select({ text, context: ctx, rect: { top: f0.top + fr.top, bottom: l0.bottom + fr.top, left: f0.left + fr.left, x: (f0.left + f0.right) / 2 + fr.left } });
-    showHandles();
   }
   const emitSoon = ms => { clearTimeout(timer); timer = setTimeout(emit, ms); };
-
-  // ===================== Selection handles (free selection of letters, words, sentences) =====================
-  // After a long press / double tap two draggable handles mark the ends of the selection. Dragging one moves that end
-  // character by character (the caret is read ABOVE the finger so it stays visible); when released the action popup returns.
-  let handles = null;
-  const frameOff = w => { const fe = w && w.frameElement; return fe ? fe.getBoundingClientRect() : { left: 0, top: 0 }; };
-  function hideHandles() { if (handles) { handles.a.remove(); handles.b.remove(); handles = null; } }
-  function placeHandles() {
-    if (!handles || !sel) return;
-    const rs = [...sel.r.getClientRects()].filter(k => k.width > 0 || k.height > 0); if (!rs.length) return;
-    const f = frameOff(sel.win), a = rs[0], b = rs[rs.length - 1];
-    handles.a.style.transform = 'translate(' + (a.left + f.left) + 'px,' + (a.bottom + f.top) + 'px)';
-    handles.b.style.transform = 'translate(' + (b.right + f.left) + 'px,' + (b.bottom + f.top) + 'px)';
-  }
-  function showHandles() {
-    hideHandles(); if (!sel) return;
-    const mk = which => { const d = document.createElement('div'); d.className = 'sel-handle sel-handle-' + which; d.setAttribute('aria-hidden', 'true'); document.body.appendChild(d); return d; };
-    handles = { a: mk('start'), b: mk('end') };
-    const bind = (el, start) => {
-      let drag = null;
-      el.addEventListener('pointerdown', e => {
-        e.preventDefault(); e.stopPropagation();
-        try { el.setPointerCapture(e.pointerId); } catch (x) {}
-        drag = { start }; clearTimeout(timer); if (cb.clear) cb.clear();          // hide the popup while dragging
-      });
-      el.addEventListener('pointermove', e => {
-        if (!drag || !sel) return;
-        const w = sel.win, f = frameOff(w), c = caretAt(w.document, e.clientX - f.left, e.clientY - f.top - 22);
-        if (!c) return;
-        const r = sel.r, nr = r.cloneRange(), p = w.document.createRange();
-        p.setStart(c.n, c.o); p.collapse(true);
-        if (drag.start) { if (p.compareBoundaryPoints(2, r) > 0) { nr.setStart(r.endContainer, r.endOffset); nr.setEnd(c.n, c.o); drag.start = false; } else nr.setStart(c.n, c.o); }
-        else if (p.compareBoundaryPoints(0, r) < 0) { nr.setEnd(r.startContainer, r.startOffset); nr.setStart(c.n, c.o); drag.start = true; }
-        else nr.setEnd(c.n, c.o);
-        if (!nr.collapsed) { paint(nr); placeHandles(); }
-      });
-      const done = () => { if (!drag) return; drag = null; emit(); };
-      el.addEventListener('pointerup', done); el.addEventListener('pointercancel', done);
-    };
-    bind(handles.a, true); bind(handles.b, false);
-    placeHandles();
-  }
-  window.addEventListener('resize', () => placeHandles());
 
   // ===================== Unified pointer gestures =====================
   /**
@@ -308,8 +273,7 @@ const Reader = (() => {
     const end = () => { if (g) { clearTimeout(g.timer); g = null; } };
     const begin = G => { // enter free-selection mode at the press point
       if (g !== G || G.free) return;
-      let w = null;
-      for (const [dx, dy] of [[0, 0], [10, 0], [-10, 0], [0, 10], [0, -10], [22, 0], [-22, 0], [0, 20], [0, -20]]) { w = pick(doc, G.x + dx, G.y + dy, 'word'); if (w) break; }
+      const w = pick(doc, G.x, G.y, 'word');
       if (!w) return;
       G.free = true; G.anchor = w; paint(w);
       try { root.setPointerCapture(G.id); } catch (e) {}
@@ -370,21 +334,28 @@ const Reader = (() => {
       lastT = now; lx = e.clientX; ly = e.clientY;
 
       // Single tap on a word that is already known (looked up or saved) opens the action menu at once.
-      // A tap that dismisses an existing selection is NOT reported as a blank tap (the app's tap-zone logic must
-      // ignore it: no page turn, no menu toggle while text is selected). Any other single tap is reported as a
-      // "blank tap" with its screen position and target (the app uses it for the menu tap zone / page navigation).
+      // Any other single tap dismisses the selection and is reported as a "blank tap" with its screen position
+      // (the app uses it to show / hide the toolbars).
       if (taps < 2) {
         const known = e.target && e.target.closest ? e.target.closest('.rt-mark') : null;
-        const fp = framePos(), py = e.clientY + fp.top, atEdge = py <= EDGE || py >= innerHeight - EDGE;
+        const fp = framePos();
+        const appPt = toAppPoint(e.clientX + fp.left, e.clientY + fp.top);
+        const appH = (document.documentElement.dataset.cssRotate === '90' || document.documentElement.dataset.cssRotate === '270')
+          ? window.innerWidth
+          : window.innerHeight;
+        const atEdge = appPt.y <= EDGE || appPt.y >= appH - EDGE;
+
         if (known && !atEdge) {
           const r = pick(doc, e.clientX, e.clientY, 'word');
           if (r) { paint(r); emitSoon(0); return; }
         }
-        if (sel) { clearSel(); return; }
-        // Reported after the double-tap window, so the 2nd tap of a double-tap near an edge never hits a freshly shown toolbar.
-        if (cb.blank) { const f = framePos(), pt = { x: e.clientX + f.left, y: e.clientY + f.top, target: e.target }; blankT = setTimeout(() => { if (cb.blank) cb.blank(pt); }, 300); }
+        if (sel) clearSel();
+        if (cb.blank) {
+          blankT = setTimeout(() => { if (cb.blank) cb.blank(appPt); }, 300);
+        }
         return;
       }
+
 
       // Double tap → word selection + popup. Triple tap → sentence.
       const sent = taps >= 3;
@@ -401,44 +372,65 @@ const Reader = (() => {
     }, opt);
   }
 
-  // ===================== Page navigation (taps outside the menu tap zone) =====================
-  /** Scrolls by (x, y) with a graceful fallback for engines without ScrollOptions. */
-  const scrollBy2 = (el, x, y) => {
-    if (!el) return;
-    try { el.scrollBy({ left: x, top: y, behavior: 'smooth' }); }
-    catch (e) { try { el.scrollBy(x, y); } catch (e2) {} }
-  };
-  /** One tap-sized "page" for the current format: dir -1 = previous page, +1 = next page. */
-  function pageStep(dir) {
-    if (!cur || !cur.pageStep) return;
-    try { cur.pageStep(dir < 0 ? -1 : 1); } catch (e) { console.warn('[pageStep]', e); }
-  }
-
   // ===================== Isolated book zoom: pinch =====================
-  /** Two-finger pinch on the book scales ONLY the book (Display.bookZoom). Ignored while the view is locked. */
-  function attachPinch(root, signal) {
+  /** Main-document coordinates of the pinch midpoint — the anchor the zoom keeps fixed (null outside a pinch). */
+  const setPinchFocal = p => { pinchFocal = p; };
+  const clearPinchFocal = () => { pinchFocal = null; };
+
+  /**
+   * Two-finger pinch on the book scales ONLY the book (Display.bookZoom). Ignored while the view is locked.
+   * o.focal(point) receives the pinch midpoint (main-document coordinates) at gesture start and while it moves;
+   * the reader anchors the zoom there so the content under the fingers never jumps. o.focalDone() runs after the
+   * final commit (the gesture really ended).
+   */
+  function attachPinch(root, signal, o = {}) {
     let d0 = 0, z0 = 1, on = false;
     const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    /** Touch coordinates of an iframe body are iframe-local: translate the midpoint into main-document coordinates. */
+    const absMid = t => {
+      const m = { x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2 };
+      let fe = null;
+      try { fe = root.ownerDocument.defaultView.frameElement; } catch (e) {}
+      if (!fe) return m;
+      const r = fe.getBoundingClientRect();
+      return { x: m.x + r.left, y: m.y + r.top };
+    };
     root.addEventListener('touchstart', e => {
-      if (e.touches.length === 2 && !Display.get().bookLocked) { on = true; d0 = dist(e.touches) || 1; z0 = Display.get().bookZoom; clearSel(); }
+      if (e.touches.length === 2 && !Display.get().bookLocked) {
+        on = true;
+        d0 = dist(e.touches) || 1;
+        z0 = Display.get().bookZoom;
+        clearSel();
+        if (o.focal) o.focal(absMid(e.touches));
+      }
     }, { passive: true, signal });
+
     root.addEventListener('touchmove', e => {
       if (!on || e.touches.length !== 2) return;
       if (e.cancelable) e.preventDefault();
+      if (o.focal) o.focal(absMid(e.touches)); // Сначала обновляем точку фокуса!
       Display.set({ bookZoom: z0 * dist(e.touches) / d0 }, { live: true });
     }, { passive: false, signal });
-    const end = e => { if (on && e.touches.length < 2) { on = false; Display.set({ bookZoom: Display.get().bookZoom }, { persist: true }); } };
+
+    const end = e => {
+      if (on && e.touches.length < 2) {
+        on = false;
+        Display.set({ bookZoom: Display.get().bookZoom }, { persist: true });
+        if (o.focalDone) o.focalDone();
+      }
+    };
+
     root.addEventListener('touchend', end, { signal });
     root.addEventListener('touchcancel', end, { signal });
   }
 
   // ===================== PDF =====================
-  const mc = document.createElement('canvas').getContext('2d');
-  /** Ascent/(ascent+descent) of a font family, only used when pdf.js gives no metrics for the font. Never cached:
-   *  a measurement taken before the font finished loading would be wrong for every later page. */
+  const mc = document.createElement('canvas').getContext('2d'), ascents = {};
+  /** Ascent/(ascent+descent) of a font family, used to place text-layer spans exactly like pdf.js does. */
   function ascent(fam) {
+    if (fam in ascents) return ascents[fam];
     mc.font = '30px ' + fam; const m = mc.measureText(''), a = m.fontBoundingBoxAscent, d = Math.abs(m.fontBoundingBoxDescent);
-    return a ? a / (a + d) : 0.8;
+    return (ascents[fam] = a ? a / (a + d) : 0.8);
   }
 
   /**
@@ -453,8 +445,7 @@ const Reader = (() => {
       if (!it.str) { if (it.hasEOL && last) last.dataset.eol = '1'; continue; }
       const st = tc.styles[it.fontName] || {}, fam = st.fontFamily || 'sans-serif', tx = T(vp.transform, it.transform);
       let ang = Math.atan2(tx[1], tx[0]); if (st.vertical) ang += Math.PI / 2;
-      // pdf.js supplies the real ascent of the font (style.ascent / style.descent); measuring a fallback font was the cause of offset boxes
-      const fh = Math.hypot(tx[2], tx[3]), fa = st.ascent ? fh * st.ascent : st.descent ? fh * (1 + st.descent) : fh * ascent(fam);
+      const fh = Math.hypot(tx[2], tx[3]), fa = fh * ascent(fam);
       const left = ang ? tx[4] + fa * Math.sin(ang) : tx[4], top = ang ? tx[5] - fa * Math.cos(ang) : tx[5] - fa;
       const sp = document.createElement('span'); sp.textContent = it.str;
       let tr = ang ? `rotate(${ang}rad)` : '';
@@ -466,133 +457,207 @@ const Reader = (() => {
     div.append(frag); return div;
   }
 
-  /** startPage + startFrac restore the exact scroll position (frac = fraction of the page height under the 30% line). */
-  async function openPDF(buf, startPage, startFrac, prog, c, startHx) {
+  /** saved.location + saved.frac (or saved.percentage for older records) restore the exact scroll position. */
+  async function openPDF(buf, saved, prog, c) {
     if (!window.pdfjsLib) throw new Error('PDF engine is not loaded. Connect once to cache it for offline use.');
     const pdf = await pdfjsLib.getDocument(Object.assign({ data: new Uint8Array(buf.slice(0)) }, PDF_ASSETS)).promise; // copy: pdf.js may transfer the buffer
     if (cur !== c) { pdf.destroy(); return; }
     c.pdf = pdf;
     const wrap = $('pdfWrap'), N = pdf.numPages, base = (await pdf.getPage(1)).getViewport({ scale: 1 });
-    const mkInner = () => { const d = document.createElement('div'); d.className = 'pdf-inner'; return d; }; // relative box, as wide as the zoomed pages
-    let inner = mkInner(); wrap.replaceChildren(inner);
-    let W = 0, cw = 0, zoomBuilt = 1, raf = 0, zooming = false, busy = false, seqNo = 0;
-    c.page = startPage || 1; c.frac = startFrac || 0; c.hx = startHx != null ? startHx : null;   // hx = horizontal centre of the view as a fraction of the page width
-    const clamp01 = x => Math.min(1, Math.max(0, x));
+    const sv = saved || {};
+    // New records carry { location, frac }; older ones only a percentage, so split it into page + fraction.
+    let startPage = 1, startFrac = 0;
+    if (sv.location != null) {
+      startPage = Math.min(N, Math.max(1, Number(sv.location) || 1));
+      startFrac = Math.min(1, Math.max(0, Number(sv.frac) || 0));
+    } else if (sv.percentage != null) {
+      const at = Math.min(1, Math.max(0, Number(sv.percentage) || 0)) * N;
+      startPage = Math.min(N, Math.max(1, Math.floor(at) + 1));
+      startFrac = Math.min(1, Math.max(0, at - (startPage - 1)));
+    }
+    const inner = document.createElement('div'); inner.className = 'pdf-inner'; wrap.replaceChildren(inner); // pages live in .pdf-inner (relative box; wide when zoomed)
+    let W = 0, cw = 0, raf = 0, zoomBuilt = 0, userMoved = false, settling = true; c.page = startPage; c.frac = startFrac;
+    // A real gesture must win over the delayed restore below (a scroll event cannot tell us apart).
+    ['pointerdown', 'touchstart', 'wheel', 'keydown'].forEach(ev =>
+      wrap.addEventListener(ev, () => { userMoved = true; settling = false; }, { passive: true, signal: c.ac.signal }));
 
-    const release = el => { if (!el._on) return; el._on = false; el._gen++; try { el._task && el._task.cancel(); } catch (e) {} el.replaceChildren(); };
-    const draw = async el => { // canvas + text layer for one page (sizes come from `cw`)
+    /** Re-applies the saved page/fraction exactly (idempotent; never fights a real user gesture). */
+    const applyRestore = () => {
+      if (cur !== c || userMoved) return;
+      const box = inner.children[Math.min(N, Math.max(1, startPage)) - 1];
+      if (!box) return;
+      wrap.scrollTop = Math.max(0, box.offsetTop + startFrac * box.offsetHeight - wrap.clientHeight * 0.3);
+      sync();
+    };
+
+    const release = el => {
+      if (!el._on) return; el._on = false; el._gen++;
+      const t = el._task; el._task = null;
+      if (t) { try { t.cancel(); } catch (e) {} try { t.promise.catch(() => {}); } catch (e) {} }  // cancelled on purpose: the rejection is always handled
+      el.replaceChildren();
+    };
+    const draw = async el => { // canvas + text layer for one page
       if (el._on) return; el._on = true; const gen = ++el._gen;
+      let task = null;
       try {
         const page = await pdf.getPage(+el.dataset.n); if (el._gen !== gen) return;
         const vp = page.getViewport({ scale: cw / page.getViewport({ scale: 1 }).width }), dpr = window.devicePixelRatio || 1;
         el.style.width = vp.width + 'px'; el.style.height = vp.height + 'px';
         const cv = document.createElement('canvas'); cv.width = Math.round(vp.width * dpr); cv.height = Math.round(vp.height * dpr);
         el.append(cv);
-        const task = el._task = page.render({ canvasContext: cv.getContext('2d'), viewport: vp, transform: [cv.width / vp.width, 0, 0, cv.height / vp.height, 0, 0] });
+        task = el._task = page.render({ canvasContext: cv.getContext('2d'), viewport: vp, transform: [cv.width / vp.width, 0, 0, cv.height / vp.height, 0, 0] });
         const tc = await page.getTextContent();
-        await task.promise;                                  // fonts are loaded once the page is rendered: measure text with the REAL font
-        if (el._gen !== gen) return;
+        if (el._gen !== gen) { try { task.cancel(); } catch (e) {} return; }
         const layer = textLayer(tc, vp);
         applyMarks(layer); // vocabulary / lookup highlighting
         el.append(layer);
-      } catch (e) { if (el._gen === gen) el._on = false; if (!e || e.name !== 'RenderingCancelledException') throw e; }
-    };
-
-    // ---- geometry helpers: a position is (page index, fraction of the page height) ----
-    const pageAt = (box, y) => {
-      const bx = box.children; let i = 0;
-      while (i < bx.length - 1 && bx[i].offsetTop + bx[i].offsetHeight + 12 <= y) i++;
-      const b = bx[i]; return { i, f: clamp01((y - b.offsetTop) / (b.offsetHeight || 1)) };
-    };
-    const yOf = (box, i, f) => { const b = box.children[Math.min(N, Math.max(1, i + 1)) - 1]; return b.offsetTop + f * b.offsetHeight; };
-    const calc = () => { // saved reading position = what is under the 30 % line
-      const a = pageAt(inner, wrap.scrollTop + wrap.clientHeight * 0.3);
-      const sw = Math.max(inner.scrollWidth, wrap.clientWidth);
-      const hx = sw > wrap.clientWidth ? (wrap.scrollLeft + wrap.clientWidth / 2) / sw : 0.5;     // horizontal offset (also kept while the view is locked)
-      return { percentage: Math.min(1, (a.i + a.f) / N), location: a.i + 1, frac: a.f, hx: Math.round(hx * 10000) / 10000 };
-    };
-    c.snap = calc;
-    const sync = () => { // never while zooming / re-laying out / hidden (a hidden tab reports scrollTop 0)
-      raf = 0; if (zooming || busy || !wrap.clientHeight) return;
-      const p = calc(); c.page = p.location; c.frac = p.frac; c.hx = p.hx; if (prog) prog(p);
-    };
-
-    /** Creates the page boxes for the current width and the given zoom inside `box`. */
-    const makePages = (box, zoom) => {
-      zoomBuilt = zoom; W = wrap.clientWidth; cw = Math.max(200, Math.min(W - 8, 900)) * zoom;
-      const h = (cw * base.height) / base.width, frag = document.createDocumentFragment();
-      for (let n = 1; n <= N; n++) {
-        const el = document.createElement('div'); el.className = 'pdf-page'; el.dataset.n = n; el._gen = 0;
-        el.style.width = cw + 'px'; el.style.height = h + 'px'; frag.append(el);
+        await task.promise;
+      } catch (e) {
+        if (el._gen === gen) el._on = false;
+        if (!e || e.name !== 'RenderingCancelledException') throw e;   // cancellation = intended during fast scrolling / zooming
+      } finally {
+        // abandoned mid-flight (page released while getPage/getTextContent was pending): keep the rejection handled
+        if (task && el._gen !== gen) { try { task.promise.catch(() => {}); } catch (e) {} }
       }
-      box.append(frag);
     };
-    const observe = () => { // lazy render + free far-away canvases
+
+    const calc = () => { // current page + fraction of it under the 30 % line (exact position)
+      const bx = inner.children, top = wrap.scrollTop + wrap.clientHeight * 0.3; let i = 0;
+      while (i < bx.length - 1 && bx[i].offsetTop + bx[i].offsetHeight + 12 <= top) i++;
+      const b = bx[i], fr = Math.min(1, Math.max(0, (top - b.offsetTop) / (b.offsetHeight || 1)));
+      return { percentage: Math.min(1, (i + fr) / N), location: i + 1, frac: fr };
+    };
+    const sync = () => { raf = 0; if (zooming) return; const p = calc(); c.page = p.location; c.frac = p.frac; if (prog) prog(p); };
+    c.snap = calc;
+    // Progress panel / bookmark support: page info, page jumps, exact position restore
+    c.pageInfo = () => ({ total: N, current: Math.min(N, Math.max(1, c.page || 1)), pct: calc().percentage });
+    c.goToProgress = p => {
+      var page = 1, frac = 0;
+      if (p && p.location != null) {
+        page = Math.min(N, Math.max(1, Number(p.location) || 1));
+        frac = Math.min(1, Math.max(0, Number(p.frac) || 0));
+      } else if (p && p.percentage != null) {
+        // Keep the fraction INSIDE the page: rounding to a page start made the scroll thumb jump while dragging.
+        var at = Math.min(1, Math.max(0, Number(p.percentage) || 0)) * N;
+        page = Math.min(N, Math.max(1, Math.floor(at) + 1));
+        frac = Math.min(1, Math.max(0, at - (page - 1)));
+      }
+      var box = inner.children[page - 1];
+      if (box) {
+        userMoved = true; settling = false;          // a programmatic jump is an intentional position change
+        wrap.scrollTop = Math.max(0, box.offsetTop + frac * (box.offsetHeight || 1) - wrap.clientHeight * 0.3);
+        sync();
+      }
+    };
+    c.goToPage = n => c.goToProgress({ location: Math.min(N, Math.max(1, n | 0)), frac: 0 });
+    c.goToItem = it => c.goToPage(it.page || 1);
+    let zooming = false;
+
+    /**
+     * (Re)creates the page boxes for the current width; also used on resize / zoom.
+     * focal/k (zoom commit): the content point {cx,cy} stays under the same screen point {sx,sy} after the
+     * re-render — zooming is anchored to the pinch midpoint / slider focus instead of an arbitrary line.
+     */
+    const build = async (at, frac, focal, k) => {
       if (c.io) c.io.disconnect();
+      const rezoom = !!(focal && k && k !== 1);
+      zoomBuilt = Display.get().bookZoom;
+      W = wrap.clientWidth;
+      cw = Math.max(200, Math.min(W - 8, 900)) * zoomBuilt;
+      const h = (cw * base.height) / base.width;
+      const frag = document.createDocumentFragment();
+
+      for (let n = 1; n <= N; n++) {
+        const el = document.createElement('div');
+        el.className = 'pdf-page';
+        el.dataset.n = n;
+        el._gen = 0;
+        el.style.width = cw + 'px';
+        el.style.height = h + 'px';
+        frag.append(el);
+      }
+
+      // Сначала подменяем DOM и сразу выставляем скролл, не сбрасывая transform раньше времени
+      inner.style.transform = '';
+      inner.style.willChange = '';
+      inner.replaceChildren(frag);
+
+      const box = inner.children[Math.min(N, Math.max(1, at)) - 1];
+      if (rezoom) {
+        wrap.scrollTop = Math.max(0, focal.cy * k - focal.sy);
+        wrap.scrollLeft = Math.max(0, focal.cx * k - focal.sx);
+      } else if (box) {
+        wrap.scrollTop = Math.max(0, box.offsetTop + (frac || 0) * box.offsetHeight - wrap.clientHeight * 0.3);
+      }
+
+      zooming = false;
+      if (box) await draw(box); // Сначала рисуем текущую страницу, чтобы не было мигания
+
       c.io = new IntersectionObserver(es => es.forEach(en => {
         if (en.isIntersecting) draw(en.target).catch(e => console.warn('PDF page', en.target.dataset.n, e));
         else release(en.target);
       }), { root: wrap, rootMargin: '1500px 0px' });
       [...inner.children].forEach(el => c.io.observe(el));
-    };
-    const restoreScroll = () => {
-      wrap.scrollTop = Math.max(0, yOf(inner, c.page - 1, c.frac) - wrap.clientHeight * 0.3);
-      const sw = Math.max(inner.scrollWidth, wrap.clientWidth);
-      if (c.hx != null && sw > wrap.clientWidth) wrap.scrollLeft = Math.max(0, c.hx * sw - wrap.clientWidth / 2);   // programmatic scrolling works even with overflow-x:hidden (locked)
+
+      sync();
     };
 
-    // ---- first layout ----
-    makePages(inner, Display.get().bookZoom); observe(); restoreScroll();
-    await draw(inner.children[Math.min(N, Math.max(1, c.page)) - 1]); // first visible page: errors surface to the fallback UI
-    sync();
 
-    wrap.addEventListener('scroll', () => { clearSel(); if (!raf) raf = requestAnimationFrame(sync); }, { passive: true, signal: c.ac.signal });
+    wrap.addEventListener('scroll', () => {
+      clearSel();
+      // During the restore window a browser-initiated scroll (URL bar collapse, late layout, keyboard) snaps
+      // back to the saved page instead of overwriting the position with an intermediate (wrong) one.
+      if (settling && !userMoved) { requestAnimationFrame(applyRestore); return; }
+      if (!raf) raf = requestAnimationFrame(sync);
+    }, { passive: true, signal: c.ac.signal });
+    // Called (debounced) by the ResizeObserver on #bookStage; also commits a zoom change
+    c.relayout = () => { if (cur === c && (wrap.clientWidth !== W || Display.get().bookZoom !== zoomBuilt)) c.commit(); };
 
-    // ---- smooth zoom ----
-    // While a pinch / slider drag is running, the pages already on screen are only scaled with a GPU transform around the
-    // viewport centre (instant, no re-render). When the gesture settles, the pages for the NEW size are built and rendered
-    // in a hidden buffer; only when the visible ones are ready they replace the old ones in a single frame, with the same
-    // point of the page still in the centre of the screen. Nothing is ever cleared before its replacement can be shown,
-    // so there is no white flash and no jump.
+    /** Content point currently under the zoom anchor (pinch midpoint, else the viewport centre) + its on-screen point. */
+    const pdfFocal = () => {
+      let sx = wrap.clientWidth / 2, sy = wrap.clientHeight / 2;
+      if (pinchFocal) {
+        const r = wrap.getBoundingClientRect();
+        sx = Math.min(Math.max(pinchFocal.x - r.left, 0), wrap.clientWidth);
+        sy = Math.min(Math.max(pinchFocal.y - r.top, 0), wrap.clientHeight);
+      }
+      return { cx: wrap.scrollLeft + sx, cy: wrap.scrollTop + sy, sx, sy };
+    };
+    // Smooth zoom: while pinching / dragging the slider the already-rendered pages are only scaled with a GPU transform
+    // (real time, no re-render); when the gesture ends the pages are rendered again at the final size (sharp text).
+        let zoomAnchor = null;
     c.preview = z => {
-      seqNo++;                                            // a commit that is still rendering is stale now
       if (!zooming) {
         zooming = true;
-        inner.style.willChange = 'transform';
-        inner.style.transformOrigin = (wrap.scrollLeft + wrap.clientWidth / 2) + 'px ' + (wrap.scrollTop + wrap.clientHeight / 2) + 'px';
+        const p = calc();
+        c.page = p.location;
+        c.frac = p.frac;
+        zoomAnchor = pdfFocal(); // Запоминаем точку между пальцами ОДИН раз в начале жеста
       }
+      const f = zoomAnchor || pdfFocal();
+      inner.style.willChange = 'transform';
+      inner.style.transformOrigin = f.cx + 'px ' + f.cy + 'px';
       inner.style.transform = 'scale(' + (z / zoomBuilt) + ')';
     };
-    c.commit = async () => {
-      if (cur !== c || !wrap.clientWidth || !wrap.clientHeight) return;
-      const my = ++seqNo; busy = true;
-      const a = pageAt(inner, wrap.scrollTop + wrap.clientHeight / 2);                                   // centre of the screen
-      const fx = inner.scrollWidth ? (wrap.scrollLeft + wrap.clientWidth / 2) / inner.scrollWidth : 0.5;
-      if (c.io) c.io.disconnect();                        // the old pages stay exactly as they are until the swap
-      const next = mkInner();
-      next.style.cssText = 'position:absolute;top:0;left:0;visibility:hidden;pointer-events:none';
-      wrap.append(next);
-      makePages(next, Display.get().bookZoom);
-      const top = yOf(next, a.i, a.f) - wrap.clientHeight / 2;
-      const left = fx * Math.max(next.scrollWidth, wrap.clientWidth) - wrap.clientWidth / 2;
-      const vis = [...next.children].filter(b => b.offsetTop + b.offsetHeight > top && b.offsetTop < top + wrap.clientHeight);
-      try { await Promise.all(vis.map(draw)); } catch (e) { console.warn('PDF zoom render', e); }
-      if (cur !== c || my !== seqNo) { next.remove(); if (my === seqNo) busy = false; return; }          // superseded: keep the old pages
+    c.commit = () => {
+      if (cur !== c) return;
+      const k = Display.get().bookZoom / zoomBuilt;
+      const f = zoomAnchor || pdfFocal();
+      zoomAnchor = null; // Сбрасываем якорь после завершения зума
       clearSel();
-      inner.remove(); inner = next; inner.style.cssText = '';
-      wrap.scrollTop = Math.max(0, top); wrap.scrollLeft = Math.max(0, left);
-      zooming = false; busy = false;
-      observe(); sync();
+      build(c.page, c.frac, f, k).catch(console.warn);
     };
-    // Called (debounced) by the ResizeObserver on #bookStage (rotation, window size, bars) and after the tab was hidden.
-    c.relayout = wasHidden => {
-      if (cur !== c || !wrap.clientWidth) return;
-      if (wasHidden) restoreScroll();                      // a hidden tab loses its scroll offset: put the saved position back
-      if (wrap.clientWidth !== W || Display.get().bookZoom !== zoomBuilt) c.commit();
-    };
-    c.goTo = pos => { if (!pos || !pos.location) return; c.page = pos.location; c.frac = pos.frac || 0; if (pos.hx != null) c.hx = pos.hx; restoreScroll(); sync(); };
+
+
     attach(wrap, { signal: c.ac.signal, scroller: () => wrap });
-    c.pageStep = d => scrollBy2(wrap, 0, d * wrap.clientHeight * 0.9);   // vertical pages: one screen per tap
+    attachPinch(wrap, c.ac.signal, { focal: setPinchFocal, focalDone: clearPinchFocal });
+    await build(c.page, c.frac);
+    // Re-apply the saved page after the browser has finished laying out the scroller (rotation / font metrics can
+    // otherwise reset scrollTop to 0 before the first paint). Never fights a real user gesture.
+    if (startPage > 1 || startFrac > 0) {
+      requestAnimationFrame(() => { applyRestore(); setTimeout(applyRestore, 120); setTimeout(applyRestore, 400); });
+      setTimeout(() => { settling = false; }, 900);
+    } else settling = false;
     return N;
   }
 
@@ -600,15 +665,11 @@ const Reader = (() => {
   /** CSS injected into every EPUB iframe: selection highlight + vocabulary marks. */
   const frameCss = () => {
     const v = k => getComputedStyle(document.documentElement).getPropertyValue(k).trim();
-    return `html{-webkit-touch-callout:none;overflow-wrap:anywhere}body{-webkit-tap-highlight-color:transparent;overflow-wrap:anywhere}h1,h2,h3,h4{max-width:100%;overflow-wrap:anywhere;box-sizing:border-box}.rt-vocab[data-tr]{display:inline-block;vertical-align:baseline}@media (pointer:coarse){html,body{-webkit-user-select:none;user-select:none}}html:not(.native-sel) ::selection{background:transparent}` +
+    return `html{-webkit-touch-callout:none}body{-webkit-tap-highlight-color:transparent;font-family:${v('--font-family') || 'inherit'}}@media (pointer:coarse){html,body{-webkit-user-select:none;user-select:none}}html:not(.native-sel) ::selection{background:transparent}` +
       `::highlight(reader-sel){background-color:${v('--sel') || 'rgba(26,115,232,.35)'}}` +
-      `.rt-mark{border-radius:3px;position:relative}` +
-      `.rt-vocab{background:${v('--mk-vocab')};text-decoration:${v('--mk-deco') || 'none'};text-decoration-color:${v('--mk-rt')};text-underline-offset:2px}` +
-      `.rt-look{background:${v('--mk-look')};text-decoration:${v('--mk-deco') || 'none'};text-decoration-color:currentColor;text-underline-offset:2px}` +
-      `.rt-vocab[data-tr]::before{content:attr(data-tr);position:absolute;left:50%;bottom:100%;transform:translateX(-50%);font-size:${v('--gloss-size') || '.55em'};line-height:1;white-space:nowrap;color:${v('--mk-rt')};font-weight:600;pointer-events:none;max-width:12em;overflow:hidden;text-overflow:ellipsis}` +
-      (document.documentElement.classList.contains('no-gloss') ? '.rt-vocab[data-tr]::before{display:none}' : '') +
-      (document.documentElement.classList.contains('no-hl-vocab') ? '.rt-vocab{background:transparent}' : '') +
-      (document.documentElement.classList.contains('no-hl-look') ? '.rt-look{background:transparent}' : '');
+      `.rt-mark{border-radius:3px;position:relative}.rt-vocab{background:${v('--mk-vocab')}}.rt-look{background:${v('--mk-look')}}` +
+      `.rt-vocab[data-tr]::before{content:attr(data-tr);position:absolute;left:50%;bottom:calc(100% - .18em);transform:translateX(-50%);font-size:${v('--gloss-size') || '.55em'};line-height:1;white-space:nowrap;color:${v('--mk-rt')};font-weight:600;pointer-events:none;max-width:12em;overflow:hidden;text-overflow:ellipsis}` +
+      (document.documentElement.classList.contains('no-gloss') ? '.rt-vocab[data-tr]::before{display:none}' : '');
   };
 
   async function openEPUB(buf, cfi, prog, c) {
@@ -634,7 +695,7 @@ const Reader = (() => {
         color: I(v('--text')), background: I('transparent'),
         'line-height': I(v('--line-height')),
         'text-align': I(v('--text-align')),
-        'font-family': I(v('--reader-font') || 'inherit')
+        'font-family': I(v('--font-family'))
       }
     });
     const eWrap = $('epubWrap');
@@ -645,14 +706,34 @@ const Reader = (() => {
       try { rend.themes.override('font-size', Math.round(px * z * 10) / 10 + 'px', true); } catch (e) {}
     };
     c.applyEpubFont();
-    c.relayout = wasHidden => { try { rend.resize(); if (wasHidden && c.lastCfi) rend.display(c.lastCfi); } catch (e) {} };
-    // Smooth zoom: scale the rendered book with a transform while pinching, re-flow once at the end
-    c.preview = z => { if (!c.zCfi) c.zCfi = c.exactCfi() || c.lastCfi; eWrap.style.willChange = 'transform'; eWrap.style.transformOrigin = '50% 50%'; eWrap.style.transform = 'scale(' + (z / c.epubZoom) + ')'; };
-    c.commit = () => { // re-flow at the final size, then put the same text back at the top
-      const cfi = c.zCfi || c.exactCfi() || c.lastCfi; c.zCfi = null;
-      c.applyEpubFont(); eWrap.style.willChange = '';
-      if (cfi) { c.lastCfi = cfi; setTimeout(() => { Promise.resolve().then(() => rend.display(cfi)).catch(() => {}); }, 120); }   // after the re-flow started
+    c.relayout = () => { try { rend.resize(); } catch (e) {} };
+    // Smooth zoom: scale the rendered book with a transform while pinching — around the pinch midpoint, so the
+    let epubAnchorCfi = null, epubOrigin = null;
+    c.preview = z => {
+      if (!epubAnchorCfi) {
+        const s = c.snap();
+        epubAnchorCfi = s && s.cfi; // Запоминаем текущую строчку текста до начала зума
+        const r = eWrap.getBoundingClientRect();
+        epubOrigin = pinchFocal
+          ? Math.round(pinchFocal.x - r.left) + 'px ' + Math.round(pinchFocal.y - r.top) + 'px'
+          : '50% 50%';
+      }
+      eWrap.style.willChange = 'transform';
+      eWrap.style.transformOrigin = epubOrigin;
+      eWrap.style.transform = 'scale(' + (z / c.epubZoom) + ')';
     };
+    c.commit = () => {
+      c.applyEpubFont();
+      eWrap.style.willChange = '';
+      epubOrigin = null;
+      if (epubAnchorCfi) {
+        const target = epubAnchorCfi;
+        epubAnchorCfi = null;
+        try { rend.display(target); } catch (e) {} // Возвращаем экран ровно к той же строчке после смены шрифта
+      }
+    };
+
+
     /** Character-level CFI of the text at the top of the viewport (scrolled flow); more exact than the paragraph-level start CFI. */
     c.exactCfi = () => {
       if (paged) return null;
@@ -662,37 +743,78 @@ const Reader = (() => {
           const fe = ct.document.defaultView.frameElement; if (!fe) continue;
           const fr = fe.getBoundingClientRect(), y = cr.top - fr.top + 6;
           if (y < 0 || y > fr.height) continue;
-          const rg = ct.document.caretRangeFromPoint ? ct.document.caretRangeFromPoint(12, y) : null;
-          if (rg && rg.startContainer && rg.startContainer.nodeType === 3) return ct.cfiFromRange(rg);
+          // Probe several points across the first line: a leading margin / floated image must not defeat the
+          // exact anchor (the fallback would only restore a near position, not the exact one).
+          const xs = [12, Math.round(fr.width * 0.3), Math.round(fr.width * 0.55), Math.round(fr.width * 0.8)];
+          for (const x of xs) {
+            const rg = caretRange(ct.document, x, y) || caretRange(ct.document, x, Math.min(fr.height - 4, y + 28));
+            if (rg && rg.startContainer && rg.startContainer.nodeType === 3) return ct.cfiFromRange(rg);
+          }
         }
       } catch (e) {}
       return null;
     };
-    c.goTo = pos => { if (pos && pos.cfi) { c.lastCfi = pos.cfi; Promise.resolve().then(() => rend.display(pos.cfi)).catch(() => {}); } };
-    c.pageStep = d => {
-      if (paged) { if (d > 0) rend.next(); else rend.prev(); }
-      else scrollBy2(rend.manager && rend.manager.container, 0, d * (rend.manager && rend.manager.container ? rend.manager.container.clientHeight : 0) * 0.9);
+    c.snap = () => { const l = rend.currentLocation && rend.currentLocation(); const s = l && l.start; const cfi = c.exactCfi() || (s && s.cfi); return cfi ? { cfi } : null; };
+    // Progress panel / bookmark support: locations (or percent) based page info + jumps
+    c.pageInfo = () => {
+      let pct = 0;
+      try {
+        const l = rend.currentLocation && rend.currentLocation(), s = l && l.start;
+        if (s) {
+          if (s.percentage != null) pct = s.percentage;
+          else if (book.locations && book.locations.length()) pct = book.locations.percentageFromCfi(s.cfi) || 0;
+        }
+      } catch (e) {}
+      const L = book.locations && book.locations.length ? Math.round(book.locations.length()) : 0;
+      if (L) return { total: Math.max(1, L), current: Math.max(1, Math.min(L, Math.round(pct * L) + 1)), pct };
+      return { total: 100, current: Math.max(1, Math.min(100, Math.round(pct * 100) + 1)), pct, percent: true };  // locations not ready yet
     };
-    if (!paged) {
-      let st = 0;
-      const wireScroll = () => {
-        const sc = rend.manager && rend.manager.container; if (!sc || sc._rlWired) return; sc._rlWired = true;
-        sc.addEventListener('scroll', () => {
-          clearTimeout(st);
-          st = setTimeout(() => {
-            if (cur !== c || !c.ready || !$('bookStage').clientHeight) return;
-            const cfi = c.exactCfi(); if (!cfi) return;
-            c.lastCfi = cfi; if (prog) prog({ cfi });
-          }, 250);
-        }, { passive: true, signal: c.ac.signal });
+    c.goToProgress = p => {
+      try {
+        if (p && p.cfi) rend.display(p.cfi);
+        else if (p && p.percentage != null && book.locations && book.locations.length())
+          rend.display(book.locations.cfiFromPercentage(Math.min(0.9999, Math.max(0, p.percentage))));
+        else if (p && p.percentage != null) {
+          const ct = rend.manager && rend.manager.container;
+          if (ct) ct.scrollTop = p.percentage * Math.max(0, ct.scrollHeight - ct.clientHeight);
+        }
+      } catch (e) {}
+    };
+    c.goToPage = n => {
+      const t = c.pageInfo();
+      c.goToProgress({ percentage: (Math.min(t.total, Math.max(1, n | 0)) - 1) / t.total });
+    };
+    /** Exact chapter jump: keep the fragment (#section) and, after the section is shown, align it inside the iframe. */
+    c.goToItem = it => {
+      if (!it || !it.href) return Promise.resolve();
+      const href = String(it.href), hashAt = href.indexOf('#'), base = href.split('#')[0];
+      const frag = hashAt > -1 ? href.slice(hashAt + 1) : '';
+      const scrollFragment = () => {
+        if (cur !== c || !frag) return;
+        let id = frag; try { id = decodeURIComponent(frag); } catch (e) {}
+        for (const ct of rend.getContents()) {
+          try {
+            const doc = ct.document;
+            const el = doc.getElementById(id) || doc.querySelector('[name="' + id.replace(/"/g, '\\"') + '"]');
+            if (!el) continue;
+            if (paged) { el.scrollIntoView({ block: 'start' }); return; }
+            const cont = rend.manager && rend.manager.container;
+            if (!cont) { el.scrollIntoView({ block: 'start' }); return; }
+            // Exact at any manager DOM nesting: the element's top edge goes 8px below the container's top edge.
+            // (iframe-local rects translate 1:1 into main-document coordinates via the frame rect.)
+            const cr = cont.getBoundingClientRect(), er = el.getBoundingClientRect();
+            const fe = doc.defaultView.frameElement, fr = fe.getBoundingClientRect();
+            cont.scrollTop = Math.max(0, cont.scrollTop + (fr.top + er.top - cr.top) - 8);
+            return;
+          } catch (e) {}
+        }
       };
-      rend.on('rendered', wireScroll); wireScroll();
-    }
-    c.snap = () => {
-      const l = rend.currentLocation && rend.currentLocation(); const s = l && l.start;
-      const cfi = c.exactCfi() || (s && s.cfi) || c.lastCfi;
-      if (cfi) c.lastCfi = cfi;                            // also the reference used to restore after a hidden tab / zoom
-      return cfi ? { cfi } : null;
+      return Promise.resolve(rend.display(href)).catch(() => rend.display(base)).then(() => {
+        if (!frag) return;
+        setTimeout(scrollFragment, 30);
+        setTimeout(scrollFragment, 250);
+        setTimeout(scrollFragment, 600);   // one more retry: heavy sections finish laying out late
+      }).catch(() => {});
     };
 
     rend.hooks.content.register(ct => {
@@ -703,27 +825,55 @@ const Reader = (() => {
       d.documentElement.style.touchAction = paged ? 'pan-y' : 'pan-x pan-y';
       applyMarks(d.body);
       attach(d.body, { signal: c.ac.signal, onSwipe: paged ? s => (s > 0 ? rend.next() : rend.prev()) : null, scroller: () => (paged ? null : rend.manager.container) });
+      attachPinch(d.body, c.ac.signal, { focal: setPinchFocal, focalDone: clearPinchFocal });
       if (paged) d.addEventListener('keydown', key);
-      d.addEventListener('scroll', clearSel, { passive: true });
+      // Scrolling INSIDE a section fires no 'relocated': save the exact character-level CFI (debounced) so even
+      // a hard kill of the app restores the exact line, not just the last section / paragraph boundary.
+      d.addEventListener('scroll', () => {
+        clearSel();
+        if (paged) return;
+        clearTimeout(c._scrollSave);
+        c._scrollSave = setTimeout(() => {
+          if (cur !== c || !prog) return;
+          try {
+            const l = rend.currentLocation && rend.currentLocation(), s = l && l.start;
+            const pc = s ? (book.locations && book.locations.length() ? book.locations.percentageFromCfi(s.cfi) : s.percentage || 0) : 0;
+            prog({ percentage: pc, cfi: c.exactCfi() || (s && s.cfi) });
+          } catch (e) {}
+        }, 500);
+      }, { passive: true });
     });
 
     rend.on('relocated', l => {
       const s = l.start; if (!s) return; clearSel();
-      if (!$('bookStage').clientHeight) return;                // hidden tab: the layout is meaningless, do not record it
       const pc = book.locations && book.locations.length() ? book.locations.percentageFromCfi(s.cfi) : s.percentage || 0;
-      c.lastCfi = c.exactCfi() || s.cfi;
-      if (prog) prog({ percentage: pc, cfi: c.lastCfi });
+      if (prog) prog({ percentage: pc, cfi: c.exactCfi() || s.cfi });
     });
 
     // Display the saved position. If the stored CFI fails, fall back to the start.
     try { await rend.display(cfi || undefined); }
     catch (e) { console.warn('[epub] display(cfi) failed, retrying from start', e); await rend.display(); }
 
-    // Locations for progress % — do NOT await this before display, it's slow.
-    book.ready.then(() => book.locations.generate(1600)).catch(() => {});
+    // Locations for progress % — do NOT await this before display, it's slow. Delayed further: generating
+    // locations of a heavy book right after opening competes with the first render (that was the freeze).
+    setTimeout(() => {
+      if (cur !== c || !book || !book.ready) return;
+      book.ready.then(() => {
+        if (cur !== c || !book.locations) return;
+        return book.locations.generate(1600);
+      }).catch(() => {}).then(() => {
+        // Locations finished (pageInfo total switches from percent-mode to the location count):
+        // re-emit the position so the progress panel re-syncs its slider and counter.
+        if (cur !== c || !prog || !book.locations) return;
+        try {
+          const l = rend.currentLocation && rend.currentLocation(), s = l && l.start;
+          if (s) prog({ percentage: (book.locations.length() ? book.locations.percentageFromCfi(s.cfi) : s.percentage) || 0, cfi: c.exactCfi() || s.cfi });
+        } catch (e) {}
+      });
+    }, 2500);
   }
 
-  // ===================== FB2 / TXT =====================
+  // ===================== FB2 / TXT / MD / DOCX =====================
   /** Decodes bytes honoring the XML encoding declaration; falls back utf-8 → windows-1251. */
   function decode(buf) {
     const u = new Uint8Array(buf), m = /encoding=["']([\w-]+)["']/i.exec(new TextDecoder('latin1').decode(u.subarray(0, 200)));
@@ -731,16 +881,141 @@ const Reader = (() => {
     return new TextDecoder('windows-1251').decode(u);
   }
 
+  const escHtml = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+  /** Minimal, safe inline Markdown: **bold**, *italic*, __bold__, _italic_, `code`. Everything else is plain text. */
+  function mdInline(s) {
+    let t = escHtml(s);
+    t = t.replace(/`([^`]+)`/g, '<code>$1</code>');
+    t = t.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/__([^_]+)__/g, '<strong>$1</strong>');
+    t = t.replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>').replace(/(^|[^_])_([^_\s][^_]*)_/g, '$1<em>$2</em>');
+    return t;
+  }
+
+  /** Markdown → block elements. Headings become real H1–H6 so the table of contents can use them. */
+  function renderMarkdown(box, text) {
+    const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+    let para = [], code = null, inList = false;
+    const flush = () => {
+      if (!para.length) return;
+      const p = document.createElement('p'); p.innerHTML = mdInline(para.join(' ')); box.append(p); para = [];
+    };
+    const addList = s => {
+      flush();
+      if (!inList) { inList = true; }
+      const p = document.createElement('p'); p.className = 'md-li'; p.innerHTML = mdInline(s); box.append(p);
+    };
+    for (const raw of lines) {
+      const line = raw.replace(/\t/g, '    ');
+      const fence = /^\s*(```|~~~)/.exec(line);
+      if (fence) { flush(); if (code == null) { code = document.createElement('pre'); } else { box.append(code); code = null; } continue; }
+      if (code != null) { code.textContent += line + '\n'; continue; }
+      if (!line.trim()) { flush(); inList = false; continue; }
+      const h = /^\s*(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+      if (h) {
+        flush(); inList = false;
+        const el = document.createElement('h' + h[1].length); el.innerHTML = mdInline(h[2]); box.append(el); continue;
+      }
+      // Setext headings (=== / ---) only when they directly follow a paragraph line
+      if (/^\s*(=+|-{3,})\s*$/.test(line) && para.length && /^\s*=+\s*$/.test(line)) {
+        const t = para.join(' '); para = []; const el = document.createElement('h1'); el.innerHTML = mdInline(t); box.append(el); continue;
+      }
+      const li = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/.exec(line);
+      if (li) { addList(li[1]); continue; }
+      if (/^\s*>\s?/.test(line)) { flush(); inList = false; const p = document.createElement('blockquote'); p.innerHTML = mdInline(line.replace(/^\s*>\s?/, '')); box.append(p); continue; }
+      if (/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line)) { flush(); inList = false; continue; }
+      inList = false;
+      para.push(line.trim());
+    }
+    flush();
+    if (code != null) box.append(code);
+    if (!box.children.length) { const p = document.createElement('p'); p.textContent = String(text || '').trim(); box.append(p); }
+  }
+
+  const DOCX_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+
+  /** Collects the readable text of one WordprocessingML paragraph (text, tabs and manual line breaks). */
+  function docxParagraphText(p) {
+    let out = '';
+    const walk = node => {
+      for (let i = 0; i < node.childNodes.length; i++) {
+        const ch = node.childNodes[i];
+        if (ch.nodeType !== 1) continue;
+        const ln = ch.localName || ch.nodeName.replace(/^.*:/, '');
+        if (ln === 't') out += ch.textContent || '';
+        else if (ln === 'tab') out += ' ';
+        else if (ln === 'br' || ln === 'cr') out += ' ';
+        else if (ln !== 'del' && ln !== 'instrText') walk(ch);
+      }
+    };
+    walk(p);
+    return out.replace(/\s+/g, ' ').trim();
+  }
+
+  /** WordprocessingML heading level (1–6) of a paragraph, or 0. */
+  function docxHeadingLevel(p) {
+    let style = '';
+    const ps = p.getElementsByTagNameNS(DOCX_NS, 'pStyle');
+    if (ps.length) style = ps[0].getAttributeNS(DOCX_NS, 'val') || ps[0].getAttribute('w:val') || '';
+    let m = /^heading\s*([1-6])$/i.exec(style) || /^heading([1-6])$/i.exec(style);
+    if (m) return Number(m[1]);
+    if (/^title$/i.test(style)) return 1;
+    if (/^subtitle$/i.test(style)) return 2;
+    const ol = p.getElementsByTagNameNS(DOCX_NS, 'outlineLvl');
+    if (ol.length) {
+      const lv = Number(ol[0].getAttributeNS(DOCX_NS, 'val') || ol[0].getAttribute('w:val'));
+      if (lv >= 0 && lv <= 5) return lv + 1;
+    }
+    return 0;
+  }
+
+  /** DOCX (Office Open XML) → readable HTML blocks. JSZip is shipped locally. */
+  function renderDocx(box, xml) {
+    const doc = new DOMParser().parseFromString(xml, 'application/xml');
+    if (doc.querySelector('parsererror')) throw new Error('Invalid DOCX document.');
+    const body = doc.getElementsByTagNameNS(DOCX_NS, 'body')[0] || doc.documentElement;
+    const paras = body.getElementsByTagNameNS(DOCX_NS, 'p');
+    for (let i = 0; i < paras.length; i++) {
+      const p = paras[i], text = docxParagraphText(p);
+      if (!text) continue;
+      const h = docxHeadingLevel(p);
+      const el = document.createElement(h ? ('h' + Math.min(6, h)) : 'p');
+      if (!h && p.getElementsByTagNameNS(DOCX_NS, 'numPr').length) el.className = 'md-li';
+      el.textContent = text;
+      box.append(el);
+    }
+    if (!box.children.length) {
+      const p = document.createElement('p'); p.textContent = (doc.documentElement.textContent || '').replace(/\s+/g, ' ').trim(); box.append(p);
+    }
+  }
+
+  async function openDOCX(buf, saved, prog, c) {
+    if (!window.JSZip) throw new Error('JSZip is not loaded (needed to open DOCX).');
+    const zip = await JSZip.loadAsync(new Uint8Array(buf.slice(0)));
+    const file = zip.file('word/document.xml');
+    if (!file) throw new Error('Invalid DOCX file (word/document.xml is missing).');
+    const box = document.createElement('div'); box.className = 'content';
+    renderDocx(box, await file.async('string'));
+    return openBlocks(box, 'docx', saved, prog, c);
+  }
+
   async function openText(buf, fmt, saved, prog, c) {
-    const wrap = $('textWrap'), box = document.createElement('div'), txt = decode(buf), add = (tag, s) => { s = s.replace(/\s+/g, ' ').trim(); if (s) { const p = document.createElement(tag); p.textContent = s; box.append(p); } };
+    const box = document.createElement('div'), txt = decode(buf), add = (tag, s) => { s = s.replace(/\s+/g, ' ').trim(); if (s) { const p = document.createElement(tag); p.textContent = s; box.append(p); } };
     box.className = 'content';
     if (fmt === 'fb2') {
       const d = new DOMParser().parseFromString(txt, 'application/xml');
       if (d.querySelector('parsererror')) throw new Error('Invalid FB2 file.');
       d.querySelectorAll('body p, body v, body subtitle, body text-author').forEach(e => add(e.closest('title') ? 'h2' : 'p', e.textContent));
       if (!box.children.length) add('p', d.documentElement.textContent);
-    } else txt.split(/\r?\n+/).forEach(l => add('p', l));
-    if (!box.children.length) throw new Error('The file contains no readable text.');
+    } else if (fmt === 'md' || fmt === 'markdown') renderMarkdown(box, txt);
+    else txt.split(/\r?\n+/).forEach(l => add('p', l));
+    return openBlocks(box, fmt, saved, prog, c);
+  }
+
+  /** Shared text-like renderer: exact paragraph anchor, virtual pages, custom scrollbar, headings as contents. */
+  async function openBlocks(box, fmt, saved, prog, c) {
+    const wrap = $('textWrap');
+    if (!box.children.length && !box.textContent.trim()) throw new Error('The file contains no readable text.');
     wrap.replaceChildren(box);
     applyMarks(box);
     // Exact position = paragraph index + fraction of that paragraph above the top edge. Unlike a plain scroll
@@ -749,11 +1024,10 @@ const Reader = (() => {
     const anchorGet = () => {
       let lo = 0, hi = items.length - 1; const top = wrap.scrollTop;
       while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (items[mid].offsetTop <= top) lo = mid; else hi = mid - 1; }
-      return { tp: lo, tf: Math.min(1, Math.max(0, (top - items[lo].offsetTop) / span(lo))) };
+      const it = items[lo];
+      return { tp: lo, tf: it && it.offsetHeight ? Math.min(1, Math.max(0, (top - it.offsetTop) / it.offsetHeight)) : 0 };
     };
-    // a paragraph "slot" runs from its top to the top of the next one (so the margin between paragraphs is part of it)
-    const span = i => { const it = items[i], nx = items[i + 1]; return Math.max(1, nx ? nx.offsetTop - it.offsetTop : it.offsetHeight); };
-    const anchorSet = a => { if (!a) return; const i = Math.min(items.length - 1, Math.max(0, a.tp)); wrap.scrollTop = items[i].offsetTop + (a.tf || 0) * span(i); };
+    const anchorSet = a => { const it = a && items[Math.min(items.length - 1, Math.max(0, a.tp))]; if (it) wrap.scrollTop = it.offsetTop + (a.tf || 0) * it.offsetHeight; };
     const calc = () => {
       const mx = wrap.scrollWidth - wrap.clientWidth, my = wrap.scrollHeight - wrap.clientHeight, vertical = my >= mx;
       const p = { percentage: vertical ? (my > 0 ? wrap.scrollTop / my : 1) : (mx > 0 ? wrap.scrollLeft / mx : 0) };
@@ -761,25 +1035,39 @@ const Reader = (() => {
       return p;
     };
     let last = null, zA = null, touched = false;
-    wrap.addEventListener('pointerdown', () => { touched = true; }, { passive: true, signal: c.ac.signal });
-    const sync = () => { if (zA || !wrap.clientHeight) return; last = calc(); if (prog) prog(last); };   // hidden tab: scrollTop reads 0, never save that
-    c.snap = calc;
-    c.goTo = pos => {
-      if (!pos) return;
-      if (pos.tp != null) anchorSet(pos);
-      else if (pos.percentage != null) { const my = wrap.scrollHeight - wrap.clientHeight; wrap.scrollTop = pos.percentage * my; }
-      sync();
+    // FB2 titles, Markdown headings and DOCX headings all act as the table of contents
+    c.tocItems = [...items].map((el, i) => {
+      const m = /^H([1-6])$/.exec(el.tagName);
+      return m ? { title: (el.textContent || '').trim().slice(0, 140) || '—', level: Number(m[1]) - 1, tp: i } : null;
+    }).filter(Boolean);
+    // Progress panel / bookmark support: virtual screen-pages, exact anchor restore
+    c.pageInfo = () => {
+      const ch = Math.max(1, wrap.clientHeight), mx = wrap.scrollWidth - wrap.clientWidth, my = wrap.scrollHeight - wrap.clientHeight;
+      const total = Math.max(1, Math.ceil(wrap.scrollHeight / ch));
+      const current = Math.min(total, Math.floor(wrap.scrollTop / ch) + 1);
+      const pct = my >= mx && my > 0 ? wrap.scrollTop / my : (mx > 0 ? wrap.scrollLeft / mx : 1);
+      return { total, current, pct };
     };
+    c.goToPage = n => { wrap.scrollTop = (Math.max(1, n | 0) - 1) * Math.max(1, wrap.clientHeight); };
+    c.goToProgress = p => {
+      if (p && p.tp != null) anchorSet({ tp: p.tp, tf: p.tf || 0 });
+      else if (p && p.percentage != null) {
+        const mx = wrap.scrollWidth - wrap.clientWidth, my = wrap.scrollHeight - wrap.clientHeight;
+        if (my >= mx && my > 0) wrap.scrollTop = p.percentage * my;
+        else if (mx > 0) wrap.scrollLeft = p.percentage * mx;
+      }
+    };
+    c.goToItem = it => { const el = it && it.tp != null ? items[Math.min(items.length - 1, Math.max(0, it.tp))] : null; if (el) { wrap.scrollTop = el.offsetTop; sync(); } };
+    wrap.addEventListener('pointerdown', () => { touched = true; }, { passive: true, signal: c.ac.signal });
+    const sync = () => { if (zA) return; last = calc(); if (prog) prog(last); };
+    c.snap = calc;
     wrap.addEventListener('scroll', () => { clearSel(); sync(); }, { passive: true, signal: c.ac.signal });
     attach(wrap, { signal: c.ac.signal, scroller: () => wrap });
-    c.pageStep = d => {                      // page mode pages horizontally (columns), scroll mode vertically
-      if (mode === 'page') scrollBy2(wrap, d * wrap.clientWidth, 0);
-      else scrollBy2(wrap, 0, d * wrap.clientHeight * 0.9);
-    };
+    attachPinch(wrap, c.ac.signal);
     // zoom re-flows the text through a CSS variable (real time); the anchor keeps the same words under the top edge
     c.preview = () => { if (!zA) zA = last || calc(); anchorSet(zA); };
     c.commit = () => { anchorSet(zA || last); zA = null; sync(); };     // `last` = position before the re-flow, also for non-gesture zoom changes
-    c.relayout = () => { if (last && last.tp != null) anchorSet(last); };   // also after the tab was hidden
+    c.relayout = () => { if (last && last.tp != null) anchorSet(last); };
     const restore = () => { // saved position along whichever axis scrolls (paragraph anchor first, percentage as fallback)
       const mx = wrap.scrollWidth - wrap.clientWidth, my = wrap.scrollHeight - wrap.clientHeight;
       if (saved && saved.tp != null && my >= mx) anchorSet(saved);
@@ -796,7 +1084,7 @@ const Reader = (() => {
     if (cur.rend) {
       try {
         const cs = getComputedStyle(document.documentElement), v = k => cs.getPropertyValue(k).trim();
-        cur.rend.themes.default({ body: { color: [v('--text'), true], 'line-height': [v('--line-height'), true], 'text-align': [v('--text-align'), true], 'font-family': [v('--reader-font') || 'inherit', true] } });
+        cur.rend.themes.default({ body: { color: [v('--text'), true], 'line-height': [v('--line-height'), true], 'text-align': [v('--text-align'), true], 'font-family': [v('--font-family'), true] } });
         if (cur.applyEpubFont) cur.applyEpubFont();
         cur.rend.getContents().forEach(ct => { const st = ct.document.getElementById('rl-frame-css'); if (st) st.textContent = frameCss(); });
       } catch (e) {}
@@ -808,20 +1096,71 @@ const Reader = (() => {
   function applyDisplay(changed, opts) {
     if (!cur || !changed || !changed.bookZoom) return;
     const c = cur;
-    if (opts && opts.live) {                       // pinch / slider drag: instant preview now, one sharp re-render when it settles
+    if (opts && opts.live) {
       if (c.preview) c.preview(Display.get().bookZoom);
-      clearTimeout(zt); zt = setTimeout(() => { if (cur === c && c.commit) c.commit(); }, 350);
-    } else {                                       // gesture ended / button / reset: commit immediately
-      clearTimeout(zt); if (c.commit) c.commit();
+      // Если это пинч (pinchFocal задан) — не перерисовываем до отпускания пальцев!
+      if (!pinchFocal) {
+        clearTimeout(zt);
+        zt = setTimeout(() => { if (cur === c && c.commit) c.commit(); }, 300);
+      }
+    } else {
+      clearTimeout(zt);
+      if (c.commit) c.commit();
     }
   }
+
   if (typeof Display !== 'undefined') Display.onChange((s, changed, opts) => applyDisplay(changed, opts));
 
-  /** Freshest reading position of the open book (exact scroll anchor / CFI). Used when the book is closed or the app is hidden. */
-  /** Jumps to a position taken earlier from snapshot() (bookmarks). */
-  function goTo(pos) { try { if (cur && cur.goTo) cur.goTo(pos); } catch (e) { console.warn('goTo', e); } }
+  // ===================== Table of contents =====================
+  /** PDF outline (flattened, with page numbers). */
+  async function pdfToc(pdf) {
+    let outline = null;
+    try { outline = await pdf.getOutline(); } catch (e) { outline = null; }
+    if (!outline || !outline.length) return [];
+    const out = [];
+    const walk = async (items, level) => {
+      for (const it of items) {
+        let page = 0;
+        try {
+          if (it.dest) {
+            const d = typeof it.dest === 'string' ? await pdf.getDestination(it.dest) : it.dest;
+            if (d && d[0] != null) page = (await pdf.getPageIndex(d[0])) + 1;
+          }
+        } catch (e) {}
+        if (it.title) out.push({ title: it.title, level, page });
+        if (it.items && it.items.length) await walk(it.items, level + 1);
+      }
+    };
+    await walk(outline, 0);
+    return out;
+  }
 
-  function snapshot() { try { return cur && cur.ready && !cur.hidden && $('bookStage').clientHeight > 0 && cur.snap ? cur.snap() : null; } catch (e) { return null; } }
+  /** EPUB navigation (spine TOC, flattened with nesting levels). */
+  async function epubToc(book) {
+    let nav = null;
+    try { nav = await (book.loaded && book.loaded.navigation ? book.loaded.navigation : book.toc); } catch (e) { nav = null; }
+    const items = (nav && (Array.isArray(nav) ? nav : nav.toc)) || [];
+    const out = [];
+    const walk = (arr, level) => arr.forEach(it => {
+      if (!it) return;
+      if (it.href) out.push({ title: (it.label || '').trim() || '—', href: it.href, level });
+      if (it.subitems && it.subitems.length) walk(it.subitems, level + 1);
+    });
+    walk(items, 0);
+    return out;
+  }
+
+  /** Chapter list of the open book: [{title, level, page? | href? | tp?}]. Empty array when none. */
+  function toc() {
+    if (!cur) return Promise.resolve([]);
+    if (cur.tocCache) return Promise.resolve(cur.tocCache);
+    const p = cur.pdf ? pdfToc(cur.pdf) : (cur.epub ? epubToc(cur.epub) : Promise.resolve(cur.tocItems || []));
+    return p.then(items => { cur.tocCache = items || []; return cur.tocCache; })
+      .catch(() => { cur.tocCache = []; return cur.tocCache; });
+  }
+
+  /** Freshest reading position of the open book (exact scroll anchor / CFI). Used when the book is closed or the app is hidden. */
+  function snapshot() { try { return cur && cur.ready && cur.snap ? cur.snap() : null; } catch (e) { return null; } }
 
   // ===================== Public API =====================
   /**
@@ -841,31 +1180,30 @@ const Reader = (() => {
     ['pdfWrap', 'epubWrap', 'textWrap'].forEach(i => { $(i).hidden = true; });
     const pr = p || {}, wrapId = { pdf: 'pdfWrap', epub: 'epubWrap' }[book.format] || 'textWrap';
     $(wrapId).hidden = false;
-    // Any change of the book area (rotation, window resize, bars) re-lays the book out. While the Read tab is hidden
-    // (display:none) the size is 0: nothing is re-laid out and nothing is saved; when it is shown again the saved
-    // position is restored (browsers reset the scroll offset of hidden elements).
-    const stage = $('bookStage'), visible = () => stage.clientWidth > 0 && stage.clientHeight > 0;
-    const safeProg = p => { if (visible() && onProgress) onProgress(p); };
+    // Any change of the book area (rotation, horizontal margin, window resize) re-lays the book out.
+    // The Android URL bar collapsing/expanding also resizes the stage slightly: re-flowing a heavy book on
+    // every such tick is what made EPUBs jitter while scrolling — only a real size change re-lays it out.
+    const stage = $('bookStage');
     if (stage && window.ResizeObserver) {
+      let sw = 0, sh = 0;
       c.ro = new ResizeObserver(() => {
-        clearTimeout(c.rt);
-        if (!visible()) { c.hidden = true; return; }
-        c.rt = setTimeout(() => {
-          if (cur !== c || !visible()) return;
-          const was = !!c.hidden; c.hidden = false;
-          if (c.relayout) c.relayout(was);
-        }, c.hidden ? 40 : 150);
+        const w = stage.clientWidth, h = stage.clientHeight;
+        if (sw && Math.abs(w - sw) < 1 && Math.abs(h - sh) < 90) { sw = w; sh = h; return; }
+        sw = w; sh = h;
+        clearTimeout(c.rt); c.rt = setTimeout(() => { if (cur === c && c.relayout) c.relayout(); }, 150);
       });
       c.ro.observe(stage);
     }
-    if (book.format === 'pdf') await openPDF(buf, Number(pr.location) || 1, Number(pr.frac) || 0, safeProg, c, pr.hx != null ? Number(pr.hx) : null);
-    else if (book.format === 'epub') await openEPUB(buf, pr.cfi, safeProg, c);
-    else await openText(buf, book.format, pr, safeProg, c);
+    if (book.format === 'pdf') await openPDF(buf, pr, onProgress, c);
+    else if (book.format === 'epub') await openEPUB(buf, pr.cfi, onProgress, c);
+    else if (book.format === 'docx') await openDOCX(buf, pr, onProgress, c);
+    else await openText(buf, book.format, pr, onProgress, c);
     c.ready = true;                                  // from now on snapshot() may be saved (never before the saved position is restored)
   }
 
   function close() {
     clearSel();
+    pinchFocal = null;
     if (!cur) return;
     const c = cur; cur = null; seq++;
     c.ac.abort();
@@ -932,7 +1270,12 @@ const Reader = (() => {
 
   return {
     open, close, generateCoverForBook, setLongPressDuration, setReadingMode,
-    setMarks, refreshMarks, markKey, updateStyles, applyDisplay, snapshot, goTo, setLanguage, pageStep,
+    setMarks, refreshMarks, markKey, updateStyles, applyDisplay, snapshot,
+    toc, pageInfo: () => (cur && cur.pageInfo ? cur.pageInfo() : null),
+    goToPage: n => { if (cur && cur.goToPage) cur.goToPage(n); },
+    goToItem: it => { if (cur && cur.goToItem) cur.goToItem(it); },
+    goToProgress: p => { if (cur && cur.goToProgress) cur.goToProgress(p); },
+    relayout: () => { if (cur && cur.relayout) cur.relayout(); },
     getLongPressDuration: () => lpMs,
     onSelection: f => { cb.select = f; }, onClear: f => { cb.clear = f; }, onBlankTap: f => { cb.blank = f; },
     clearSelection: clearSel, hasSelection: () => !!sel, EDGE

@@ -5,68 +5,111 @@
  * Placeholders: {word} / {text} (URL-encoded selection), {from} / {to} (ISO 639-1 codes: study language / interface
  * language), {fromName} / {toName} (lower-case English names, e.g. "english", for sites that need them).
  *
- * Android native apps are launched with Chrome "intent:" URLs. For translators the intent carries
- * S.browser_fallback_url, so when the app is not installed Chrome opens the web page instead.
- * IMPORTANT (why translators use the share sheet on Android): Chrome only launches `intent:` URLs whose target activity is
- * BROWSABLE. The "text" entry points of Google Translate / Yandex / DeepL (ACTION_SEND, PROCESS_TEXT) are not, so such a link
- * silently falls back to the web URL — which the app then intercepts and opens EMPTY. The Web Share API hands the word to the
- * installed app through the system share sheet instead (the same path as "Share → Translate"), which pre-fills and translates it.
- * The scheme / package details of third-party apps are NOT under our control and differ between app versions:
- * every preset can be overridden with the "Custom URL scheme" option. Edit this file to add more presets.
+ * ANDROID APPS open DIRECTLY when installed:
+ *   - Dictionary apps speak the ColorDict intent API. The intent:// link carries a valid `action`
+ *     (colordict.intent.action.SEARCH) AND a valid `package`, so Android launches the installed app directly
+ *     instead of bouncing to Google Play. S.browser_fallback_url (the app's Play Store page) is used only
+ *     when the app is NOT installed.
+ *   - Translator apps are launched through intent:// links with `scheme`, `action=android.intent.action.VIEW`
+ *     and `package`; the web page is the fallback when the app is missing.
+ *   - Apps with a public custom URI scheme (e.g. MDict's mdict://) are opened through that scheme directly.
+ *
+ * Every preset can be overridden per language in Settings → "Dictionaries & translators" (a non-empty custom
+ * template always wins over the preset; "Reset" clears the override back to the preset default).
  */
 (function (root) {
   'use strict';
 
-  /** Android: hand the word to an installed app through the system share sheet (see the note above). */
-  var SHARE = 'webshare:{text}';
-  var ANDROID_TARGETS = {
-    'yandex-app': 'ru.yandex.translate',
-    'google-app': 'com.google.android.apps.translate',
-    'deepl-app': 'com.deepl.mobiletranslator',
-    'reverso-app': 'com.softissimo.reverso.context',
-    'microsoft-app': 'com.microsoft.translator'
-  };
-  function androidSendIntent(pkg) {
-    return 'intent:#Intent;action=android.intent.action.SEND;type=text/plain;S.android.intent.extra.TEXT={text};package=' + pkg + ';end';
+  /**
+   * Builds an Android intent:// URL that launches app `pkg` directly.
+   * `action` must be a valid Android action string; `web` (optional) is the S.browser_fallback_url
+   * used only when the app is not installed (its Play Store page or the equivalent web service).
+   */
+  function androidIntent(pkg, action, web) {
+    return 'intent://search/#Intent;action=' + action + ';package=' + pkg +
+      (web ? ';S.browser_fallback_url={@web};end' : ';end');
   }
 
-  // The /m (mobile web) page reads ?q= reliably and is not claimed by the Android app, so the word is always pre-filled.
-  var G = 'https://translate.google.com/m?sl={from}&tl={to}&hl={to}&q={text}';
+  /** Translator app: opens the installed app via its https app link (scheme + action + package), web page fallback. */
+  function androidApp(pkg, web) {
+    var m = /^https:\/\/([^\/?#]+)([^#]*)(#.*)?$/.exec(web);
+    // An intent URI cannot carry a #fragment, so only host + path + query go into the intent itself
+    // (the app opens; the full URL, fragment included, is kept in the browser fallback).
+    var rest = m ? m[2] : '';
+    return 'intent://' + (m ? m[1] : '') + rest +
+      '#Intent;scheme=https;action=android.intent.action.VIEW;package=' + pkg + ';S.browser_fallback_url={@web};end';
+  }
+
+  /** ColorDict search intent (understood by GoldenDict, ColorDict, StarDict readers…). */
+  var CD_ACTION = 'colordict.intent.action.SEARCH';
+  function colordict(pkg) {
+    return 'intent://search/#Intent;action=' + CD_ACTION + ';S.EXTRA_QUERY={word};package=' + pkg +
+      ';S.browser_fallback_url={@web};end';
+  }
+
+  var G = 'https://translate.google.com/?sl={from}&tl={to}&text={text}&op=translate';
   var Y = 'https://translate.yandex.com/?source_lang={from}&target_lang={to}&text={text}';
   var D = 'https://www.deepl.com/translator#{from}/{to}/{text}';
   var R = 'https://context.reverso.net/translation/{fromName}-{toName}/{text}';
   var M = 'https://www.bing.com/translator?from={from}&to={to}&text={text}';
+  var P = 'https://papago.naver.com/?sk={from}&tk={to}&st={text}';
+
+  var PLAY = function (pkg) { return 'https://play.google.com/store/apps/details?id=' + pkg; };
 
   var TRANSLATORS = [
-    // --- native apps (Android intent with web fallback; elsewhere the web page / universal link) ---
-    { id: 'yandex-app',   group: 'app', label: 'Yandex Translate',     urls: { android: SHARE, web: Y }, web: Y },
-    { id: 'google-app',   group: 'app', label: 'Google Translate',     urls: { android: SHARE, web: G }, web: G },
-    { id: 'deepl-app',    group: 'app', label: 'DeepL',                urls: { android: SHARE, web: D }, web: D },
-    { id: 'reverso-app',  group: 'app', label: 'Reverso Context',      urls: { android: SHARE, web: R }, web: R },
-    { id: 'microsoft-app', group: 'app', label: 'Microsoft Translator', urls: { android: SHARE, web: M }, web: M },
-    { id: 'share-translate', group: 'app', label: 'Share sheet (any translator app)', urls: { android: SHARE } },
+    // --- native apps (Android intent with scheme + action + package; installed app opens directly,
+    //     the web page is only the not-installed fallback) ---
+    { id: 'yandex-app',   group: 'app', label: 'Yandex Translate',      urls: { android: androidApp('ru.yandex.translate', Y), web: Y }, web: Y },
+    { id: 'google-app',   group: 'app', label: 'Google Translate',      urls: { android: androidApp('com.google.android.apps.translate', G), web: G }, web: G },
+    { id: 'deepl-app',    group: 'app', label: 'DeepL',                 urls: { android: androidApp('com.deepl.mobiletranslator', D), web: D }, web: D },
+    { id: 'reverso-app',  group: 'app', label: 'Reverso Context',       urls: { android: androidApp('com.softissimo.reverso.context', R), web: R }, web: R },
+    { id: 'microsoft-app', group: 'app', label: 'Microsoft Translator', urls: { android: androidApp('com.microsoft.translator', M), web: M }, web: M },
+    { id: 'papago-app',   group: 'app', label: 'Papago',                urls: { android: androidApp('com.naver.labs.translator', P), web: P }, web: P },
     // --- web services ---
-    { id: 'yandex-web',   group: 'web', label: 'Yandex Translate',     urls: { web: Y } },
-    { id: 'google-web',   group: 'web', label: 'Google Translate',     urls: { web: G } },
-    { id: 'deepl-web',    group: 'web', label: 'DeepL',                urls: { web: D } },
-    { id: 'reverso-web',  group: 'web', label: 'Reverso Context',      urls: { web: R } },
-    { id: 'microsoft-web', group: 'web', label: 'Microsoft Translator', urls: { web: M } }
+    { id: 'yandex-web',   group: 'web', label: 'Yandex Translate',      urls: { web: Y } },
+    { id: 'google-web',   group: 'web', label: 'Google Translate',      urls: { web: G } },
+    { id: 'deepl-web',    group: 'web', label: 'DeepL',                 urls: { web: D } },
+    { id: 'reverso-web',  group: 'web', label: 'Reverso Context',       urls: { web: R } },
+    { id: 'microsoft-web', group: 'web', label: 'Microsoft Translator', urls: { web: M } },
+    { id: 'papago-web',   group: 'web', label: 'Papago',                urls: { web: P } }
   ];
 
-  // ColorDict API: understood by GoldenDict (Android), ColorDict and most StarDict-format readers on Android.
-  var COLORDICT = 'intent:#Intent;action=colordict.intent.action.SEARCH;S.EXTRA_QUERY={word};end';
-
   var DICTIONARIES = [
-    // --- offline / local apps ---
-    { id: 'goldendict', group: 'local', label: 'GoldenDict', urls: { android: COLORDICT, desktop: 'goldendict://{word}' } },
-    { id: 'stardict',   group: 'local', label: 'StarDict',   urls: { android: COLORDICT, desktop: 'stardict://{word}' } },
-    { id: 'mdict',      group: 'local', label: 'MDict',      urls: { android: 'mdict://mdict.cn/search?text={word}', ios: 'mdict://mdict.cn/search?text={word}' } },
-    { id: 'share-dict', group: 'local', label: 'Share sheet (any dictionary app)', urls: { android: SHARE, ios: SHARE } },
-    // --- online services ---
-    { id: 'dictcc',     group: 'web', label: 'dict.cc',             urls: { web: 'https://www.dict.cc/?s={word}' } },
-    { id: 'cambridge',  group: 'web', label: 'Cambridge Dictionary', urls: { web: 'https://dictionary.cambridge.org/dictionary/english/{word}' } },
-    { id: 'wiktionary', group: 'web', label: 'Wiktionary (English)', urls: { web: 'https://en.wiktionary.org/wiki/{word}' } },
-    { id: 'wiktionary-ui', group: 'web', label: 'Wiktionary (interface language)', urls: { web: 'https://{to}.wiktionary.org/wiki/{word}' } }
+    // --- native dictionary apps (installed app opens directly via intent action + package) ---
+    { id: 'goldendict', group: 'app', label: 'GoldenDict',
+      web: PLAY('mobi.goldendict.android'),
+      urls: { android: colordict('mobi.goldendict.android'), desktop: 'goldendict://{word}' } },
+    { id: 'goldendict-free', group: 'app', label: 'GoldenDict Free',
+      web: PLAY('mobi.goldendict.android.free'),
+      urls: { android: colordict('mobi.goldendict.android.free'), desktop: 'goldendict://{word}' } },
+    { id: 'colordict', group: 'app', label: 'ColorDict',
+      web: PLAY('com.socialnmobile.colordict'),
+      urls: { android: colordict('com.socialnmobile.colordict') } },
+    // generic: resolves to whichever installed app answers the ColorDict API (no package pinned).
+    // The intent carries a browser fallback (Wiktionary) so a device WITHOUT such an app still lands on a web
+    // dictionary instead of Chrome's "scheme does not have a registered handler" dead end.
+    { id: 'stardict', group: 'app', label: 'StarDict / ColorDict API',
+      web: 'https://en.wiktionary.org/wiki/{word}',
+      urls: { android: 'intent://search/#Intent;action=' + CD_ACTION + ';S.EXTRA_QUERY={word};S.browser_fallback_url={@web};end' } },
+    { id: 'mdict', group: 'app', label: 'MDict',
+      web: 'https://www.mdict.cn/',
+      urls: { android: 'mdict://mdict.cn/search?text={word}', ios: 'mdict://mdict.cn/search?text={word}', desktop: 'mdict://mdict.cn/search?text={word}' } },
+    { id: 'reverso-dict', group: 'app', label: 'Reverso Context',
+      web: R,
+      urls: { android: androidApp('com.softissimo.reverso.context', R), ios: 'https://apps.apple.com/app/reverso-context/id969880581', web: R } },
+    { id: 'abbyy-lingvo', group: 'app', label: 'ABBYY Lingvo',
+      web: 'https://www.lingvo.ru/',
+      urls: { android: 'lingvo://search?word={word}', ios: 'lingvo://search?word={word}', desktop: 'lingvo://{word}', web: 'https://www.lingvo.ru/' } },
+    { id: 'pleco', group: 'app', label: 'Pleco',
+      web: 'https://www.pleco.com/',
+      urls: { android: 'pleco://search?word={word}', ios: 'pleco://search?word={word}', desktop: 'pleco://search?word={word}', web: 'https://www.pleco.com/' } },
+    // --- online dictionaries ---
+    { id: 'dictcc',        group: 'web', label: 'dict.cc',              urls: { web: 'https://www.dict.cc/?s={word}' } },
+    { id: 'cambridge',     group: 'web', label: 'Cambridge Dictionary', urls: { web: 'https://dictionary.cambridge.org/dictionary/english/{word}' } },
+    { id: 'wiktionary',    group: 'web', label: 'Wiktionary (English)', urls: { web: 'https://en.wiktionary.org/wiki/{word}' } },
+    { id: 'wiktionary-ui', group: 'web', label: 'Wiktionary (interface language)', urls: { web: 'https://{to}.wiktionary.org/wiki/{word}' } },
+    { id: 'glosbe',        group: 'web', label: 'Glosbe',               urls: { web: 'https://glosbe.com/{from}/{to}/{word}' } },
+    { id: 'linguee',       group: 'web', label: 'Linguee',              urls: { web: 'https://www.linguee.com/{fromName}-{toName}/search?query={word}' } }
   ];
 
   function platform(ua) {
@@ -78,32 +121,33 @@
 
   function find(list, id) { for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i]; return null; }
 
-  var floating = false;
-  /** Android: ask for a split-screen / adjacent window (FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_LAUNCH_ADJACENT). Best effort. */
-  function setFloating(on) { floating = !!on; }
-  var withFlags = function (u) { return floating && /^intent:/.test(u) ? u.replace(/;end$/, ';launchFlags=0x10001000;end') : u; };
-
   /**
-   * cfg: { preset: '<id>' | 'custom' | '', custom: 'url template' } (or a legacy plain string = custom template)
-   * ctx: { word, from, to, nameOf(code) -> English name, platform? }
-   * → { url, fallback } or { error: 'notConfigured' | 'unsupported' }
+   * cfg: { preset: '<id>' | 'custom' | '', custom: 'url template' } (or a legacy plain string = custom template).
+   *      A NON-EMPTY `custom` template always wins over the preset (Settings → Dictionaries & translators).
+   * ctx: { word, from, to, nameOf(code) -> English name, platform?, web? }
+   *      ctx.web = true forces the standard https:// web page (online services never launch a native intent).
+   * → { url } or { error: 'notConfigured' | 'unsupported' }
    */
   function build(kind, cfg, ctx) {
     var list = kind === 'translator' ? TRANSLATORS : DICTIONARIES;
     if (typeof cfg === 'string') cfg = { preset: 'custom', custom: cfg };
-    if (!cfg || !cfg.preset) return { error: 'notConfigured' };
+    if (!cfg) return { error: 'notConfigured' };
     var tpl, fb = '';
-    if (cfg.preset === 'custom') {
-      tpl = String(cfg.custom || '').trim();
-      if (!tpl) return { error: 'notConfigured' };
-    } else {
+    var custom = typeof cfg.custom === 'string' ? cfg.custom.trim() : '';
+    var forceWeb = !!(ctx && ctx.web);
+    if (custom) {
+      tpl = custom;                                  // user-edited template (dictionary management block)
+    } else if (cfg.preset && cfg.preset !== 'custom') {
       var p = find(list, cfg.preset);
       if (!p) return { error: 'notConfigured' };
       var pf = ctx.platform || platform();
       tpl = p.urls[pf] || p.urls.web;
-      if (pf === 'android' && ANDROID_TARGETS[cfg.preset]) tpl = androidSendIntent(ANDROID_TARGETS[cfg.preset]);
       if (!tpl) return { error: 'unsupported' };
+      // intent:// only works on Android; an online request (or a non-Android device) always uses the https:// page
+      if (tpl && /^intent:/i.test(tpl) && (forceWeb || pf !== 'android')) tpl = p.urls.web || tpl;
       fb = p.web || p.urls.web || '';
+    } else {
+      return { error: 'notConfigured' };
     }
     var nameOf = ctx.nameOf || function (c) { return c; };
     var enc = encodeURIComponent(ctx.word || '');
@@ -115,30 +159,32 @@
         .replace(/\{fromName\}/g, encodeURIComponent(String(nameOf(from)).toLowerCase()))
         .replace(/\{toName\}/g, encodeURIComponent(String(nameOf(to)).toLowerCase()));
     }
+    // Android intent: the browser fallback URL must be percent-encoded as a whole, after substitution
     var out = fill(tpl.replace('{@web}', fb ? encodeURIComponent(fill(fb)) : ''));
-    return { url: withFlags(out), fallback: fb ? fill(fb) : '' };
+    return { url: out };
   }
 
-  /**
-   * Opens the target: http(s) in a new tab/window, `webshare:` through the system share sheet (falls back to the web page
-   * when sharing is unavailable), everything else (intent:, custom schemes) via navigation.
-   */
-  function open(url, fallback) {
-    if (/^webshare:/.test(url)) {
-      var text = decodeURIComponent(url.slice(9));
-      if (navigator.share) { navigator.share({ text: text }).catch(function (e) { if (e && e.name !== 'AbortError' && fallback) open(fallback); }); }
-      else if (fallback) open(fallback);
-      return;
-    }
+  /** Opens the URL: http(s) in a new tab/window, everything else (intent:, custom schemes) via navigation. */
+  function open(url) {
     if (/^https?:/i.test(url)) {
       var w = window.open(url, '_blank', 'noopener');
-      if (!w) window.location.href = url;
+      if (!w) window.location.href = url;           // popup blocker: navigate in this tab instead
     } else {
-      window.location.href = url;
+      window.location.href = url;                   // intent:// carries S.browser_fallback_url for the no-app case
     }
   }
 
-  var api = { TRANSLATORS: TRANSLATORS, DICTIONARIES: DICTIONARIES, platform: platform, build: build, open: open, find: find, setFloating: setFloating };
+  /** Effective template of a preset for the current platform (shown in the dictionary management block). */
+  function templateOf(presetId, kind) {
+    var p = find(kind === 'translator' ? TRANSLATORS : DICTIONARIES, presetId);
+    if (!p) return '';
+    return p.urls[platform()] || p.urls.web || '';
+  }
+
+  var api = {
+    TRANSLATORS: TRANSLATORS, DICTIONARIES: DICTIONARIES, platform: platform, build: build, open: open, find: find,
+    templateOf: templateOf
+  };
   root.ExtLinks = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof self !== 'undefined' ? self : this);
