@@ -230,9 +230,13 @@ function deleteLanguage(id) {
 function getDictionaryMeta(langCode) { return db.dictionaries.where('langCode').equals(langCode).first(); }
 
 /** Per-session cache of "a dictionary exists for this language" — one tiny table lookup once, then zero
- *  IndexedDB round-trips on every word tap. Invalidated after an import (app.js) or a language delete. */
+ *  IndexedDB round-trips on every word tap. Invalidated after an import (app.js) or a language delete.
+ *  lookupMemo additionally remembers the last ~300 results per language (word → entries or null), so
+ *  tapping the same word again (popup reopened, gloss refresh) resolves with NO IndexedDB trip at all. */
 var dictHasCache = {};
-function invalidateDictCache() { dictHasCache = {}; }
+var lookupMemo = {};
+var LOOKUP_MEMO_MAX = 300;
+function invalidateDictCache() { dictHasCache = {}; lookupMemo = {}; }
 function hasDictionary(lang) {
   if (dictHasCache[lang]) return Promise.resolve(true);
   return getDictionaryMeta(lang).then(function (d) {
@@ -252,10 +256,16 @@ function deleteDictionary(langCode) {
 /**
  * Looks a word up in the local dictionary. Resolves { key, entries: [[headword, transcription, definition], ...] } or null.
  * Order: exact normalized key → simple variants (possessive, hyphen/space, elision) → accent-insensitive index.
- * Every step is an index lookup (O(log n)); synonym rows (.syn) are followed once.
+ * All exact candidates are fetched with ONE bulkGet (a single IndexedDB transaction) instead of up to five
+ * sequential gets; every step is an index lookup (O(log n)); synonym rows (.syn) are followed once.
+ * Results are memoized per language, so repeated taps on the same word cost nothing.
  */
 function lookupEntries(langCode, word) {
   var lang = String(langCode || '').toLowerCase();
+  var word = String(word || '');
+  if (!word) return Promise.resolve(null);
+  var memo = lookupMemo[lang] || (lookupMemo[lang] = new Map());
+  if (memo.has(word)) return Promise.resolve(memo.get(word));
   var cands = DictCore.candidates(word);
   if (!cands[0]) return Promise.resolve(null);
 
@@ -265,16 +275,41 @@ function lookupEntries(langCode, word) {
     if (row.ref) return db.dictEntries.get([lang, row.ref]).then(function (r) { return r && r.e ? { key: r.key, entries: r.e } : null; });
     return null;
   }
-  function byKey(i) {
-    if (i >= cands.length) return byFold(0);
-    return db.dictEntries.get([lang, cands[i]]).then(resolve).then(function (hit) { return hit || byKey(i + 1); });
+  function remember(res) {
+    if (memo.size >= LOOKUP_MEMO_MAX) memo.clear();   // simple bound; rebuilds are cheap (index hits)
+    memo.set(word, res);
+    return res;
   }
-  function byFold(i) {
-    if (i >= cands.length) return null;
-    var fold = DictCore.norm(cands[i]).fold;
-    return db.dictEntries.where('[lang+fold]').equals([lang, fold]).first().then(resolve).then(function (hit) { return hit || byFold(i + 1); });
-  }
-  return hasDictionary(lang).then(function (n) { return n ? byKey(0) : null; });
+
+  // 1) exact keys — one bulkGet for every distinct candidate (was: up to five sequential round-trips)
+  var keys = [], seen = {};
+  for (var i = 0; i < cands.length; i++) { var k = cands[i]; if (k && !seen[k]) { seen[k] = 1; keys.push([lang, k]); } }
+  return hasDictionary(lang).then(function (n) {
+    if (!n) return remember(null);
+    return db.dictEntries.bulkGet(keys).then(function (rows) {
+      var chain = Promise.resolve(null);
+      rows.forEach(function (row) {
+        chain = chain.then(function (hit) { return hit || resolve(row); });   // first hit wins; refs resolved lazily
+      });
+      return chain;
+    }).then(function (hit) {
+      if (hit) return hit;
+      // 2) accent-insensitive fallback ([lang+fold] index), distinct folds only, first hit wins
+      var folds = [], fseen = {};
+      for (var j = 0; j < cands.length; j++) {
+        var f = DictCore.norm(cands[j]).fold;
+        if (f && !fseen[f]) { fseen[f] = 1; folds.push(f); }
+      }
+      var chain2 = Promise.resolve(null);
+      folds.forEach(function (f) {
+        chain2 = chain2.then(function (hit) {
+          if (hit) return hit;
+          return db.dictEntries.where('[lang+fold]').equals([lang, f]).first().then(resolve);
+        });
+      });
+      return chain2;
+    }).then(function (res) { return remember(res); });
+  });
 }
 
 /** Short gloss (string) for pre-filling forms, or null when the word is unknown. */

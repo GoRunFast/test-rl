@@ -61,6 +61,9 @@
   --border: #2a2a2a;
   --pdf-filter: invert(.92) hue-rotate(180deg);
   --mk-rt: #ffcc66;
+  --good: #81c784;
+  --bad: #ef9a9a;
+  --warn: #ffb74d;
   --fc-word: #f2f2f2;
   --fc-blue: #6cb0ff;
 }
@@ -78,6 +81,9 @@
   --border: #1f1f1f;
   --pdf-filter: invert(.92) hue-rotate(180deg);
   --mk-rt: #ffcc66;
+  --good: #81c784;
+  --bad: #ef9a9a;
+  --warn: #ffb74d;
   --fc-word: #f2f2f2;
   --fc-blue: #6cb0ff;
 }
@@ -866,7 +872,7 @@ input[type="range"].inp { padding: 0; accent-color: var(--accent); }
   position: sticky;
   top: 0;
   z-index: 5;
-  background: var(--bg, #fff);
+  background: var(--bg);
   padding: 12px 16px 8px;
   margin: 0 -12px;
 }
@@ -1048,16 +1054,16 @@ input[type="range"].inp { padding: 0; accent-color: var(--accent); }
 }
 html.no-gloss .set-preview-text .pv-gloss { display: none; }
 
-/* ---------- Danger zone ---------- */
+/* ---------- Danger zone (theme-aware: hard-coded #c62828 was unreadable on dark / AMOLED) ---------- */
 .set-card.set-danger {
-  border-color: rgba(198,40,40,.35);
-  background: rgba(198,40,40,.04);
+  border-color: color-mix(in srgb, var(--bad) 35%, transparent);
+  background: color-mix(in srgb, var(--bad) 5%, var(--card));
 }
-.set-card.set-danger .set-card-title { color: #c62828; }
+.set-card.set-danger .set-card-title { color: var(--bad); }
 .set-danger-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; }
 .set-danger-text .hint { margin: 0; }
 .btn-danger {
-  background: #c62828;
+  background: var(--bad);
   color: #fff;
   border: 0;
   border-radius: 999px;
@@ -1286,7 +1292,7 @@ html[dir="rtl"] .tile { text-align: right; }
 .colorsel-list li:hover, .colorsel-list li:focus-visible { background: color-mix(in srgb, var(--accent) 12%, transparent); outline: none; }
 .colorsel-list li[aria-selected="true"] { font-weight: 700; }
 .swatch { width: 20px; height: 20px; border-radius: 6px; border: 1px solid rgba(127,127,127,.5); flex: 0 0 auto; }
-.swatch-none { background-image: linear-gradient(135deg, transparent 45%, #c62828 46%, #c62828 54%, transparent 55%) !important; }
+.swatch-none { background-image: linear-gradient(135deg, transparent 45%, var(--bad) 46%, var(--bad) 54%, transparent 55%) !important; }
 
 /* import progress (language dialog) */
 .prog { margin-top: 10px; }
@@ -1444,28 +1450,44 @@ input[type=range]:disabled { opacity: .45; }
 #oMenuSet { left: auto; right: 0; }
 html[dir="rtl"] #oMenuSet { left: 0; right: auto; }
 
-/* ---- Settings panel: TWO compact rows on every screen width ---- */
+/* ---- Settings panel (#settingsPop): ONE horizontal row on EVERY screen width ----
+   The two control groups and both sliders always stay side by side; the row NEVER wraps into a
+   second line. On narrow viewports the single row scrolls horizontally (the panel itself is the
+   scroller), and the dropdown menus open as pinned position:fixed layers (app.js pinDD()) so
+   the scroller cannot clip them. */
+.settings-pop {
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+/* CSS-rotated modes: the row fits the rotated width and <body> carries the transform that would
+   defeat fixed-layer positioning — keep the old non-scrolling behaviour there. */
+html[data-css-rotate] .settings-pop { overflow: visible; }
+
 .sp-single {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;                 /* the single row: never a second line, on any screen size */
   align-items: center;
-  justify-content: center;
-  gap: 4px 6px;
-  max-width: 680px;
+  justify-content: flex-start;
+  gap: 6px;
+  width: max-content;                /* as wide as the controls need … */
+  min-width: 100%;                   /* … but never narrower than the panel */
   margin: 0 auto;
-  overflow: visible;
 }
 
 .sp-grp {
   display: inline-flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 2px;
   padding: 2px;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 10px;
   min-width: 0;
-  max-width: 100%;
+  flex: 0 0 auto;
 }
 
 .sp-grp .chip.sm {
@@ -1485,47 +1507,13 @@ html[dir="rtl"] #oMenuSet { left: 0; right: auto; }
   border-color: transparent;
 }
 
-.sp-grp .font-sel {
-  height: 28px;
-  width: 120px;
-  max-width: 140px;
-  padding: 0 22px 0 8px;
-  border-radius: 7px;
-  border-color: transparent;
-  background-color: var(--surface);
-  background-position: calc(100% - 11px) 12px, calc(100% - 7px) 12px;
-  font-size: 12px;
-  text-overflow: ellipsis;
-}
-.sp-grp .font-sel:hover,
-.sp-grp .font-sel:focus {
-  border-color: var(--accent);
-}
-
-.sp-grp .font-dd-btn {
-  height: 28px;
-  width: 120px;
-  justify-content: space-between;
-  padding: 0 8px;
-  background: var(--surface);
-  font-size: 12px;
-}
-.sp-grp .font-dd-btn #spFontCur {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.dd-menu.font-menu {
-  min-width: 185px;
-}
-
 .sp-slider {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: 1 1 160px;
-  min-width: 120px;
-  max-width: 280px;
+  flex: 0 1 168px;                   /* sliders may shrink a little, never to zero, never wrap */
+  min-width: 108px;
+  max-width: 260px;
 }
 .sp-slider input[type=range] {
   flex: 1 1 auto;
@@ -1535,293 +1523,7 @@ html[dir="rtl"] #oMenuSet { left: 0; right: auto; }
   accent-color: var(--accent);
 }
 
-@media (max-width: 420px) {
-  .sp-single { gap: 4px; }
-  .sp-grp .chip.sm { padding: 0 6px; }
-  .sp-grp .font-dd-btn { width: 102px; padding: 0 6px; }
-  .sp-slider { flex: 1 1 100%; max-width: 100%; }
-}
-
-/* Альбомная ориентация (системный поворот или программный поворот 90° / 270°):
-   выстраиваем настройки в ОДНУ компактную строку для максимальной экономии высоты */
-@media (orientation: landscape) and (min-width: 520px) {
-  .sp-single {
-    flex-wrap: nowrap;
-    max-width: 100%;
-    gap: 6px;
-  }
-  .sp-slider {
-    flex: 1 1 120px;
-    max-width: 220px;
-  }
-}
-
-html[data-css-rotate="90"] .sp-single,
-html[data-css-rotate="270"] .sp-single {
-  flex-wrap: nowrap;
-  max-width: 100%;
-  gap: 6px;
-}
-
-html[data-css-rotate="90"] .sp-slider,
-html[data-css-rotate="270"] .sp-slider {
-  flex: 1 1 120px;
-  max-width: 220px;
-}
-
-
-/* ---- Bottom progress panel ---- */
-.bottom-progress { align-items: center; gap: 10px; }
-.bottom-progress input[type=range] { flex: 1 1 auto; min-width: 0; height: 34px; accent-color: var(--accent); }
-.page-counter {
-  flex: 0 0 auto; min-width: 68px; text-align: center;
-  font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums;
-  color: var(--muted); white-space: nowrap;
-}
-
-/* ---- Tap-zone visual hint (fades out after opening a book) ---- */
-.tap-hint { position: absolute; inset: 0; z-index: 5; pointer-events: none; }
-.tap-hint[hidden] { display: none; }
-.tap-hint-box {
-  position: absolute;
-  border: 2px dashed color-mix(in srgb, var(--accent) 70%, transparent);
-  background: color-mix(in srgb, var(--accent) 7%, transparent);
-  border-radius: 16px;
-  opacity: 1;
-  transition: opacity .45s ease;
-}
-.tap-hint.fade .tap-hint-box { opacity: 0; }
-
-/* ---- Contents / bookmarks bottom sheet ---- */
-.toc-panel { padding-left: 0; padding-right: 0; }
-.toc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px; }
-.toc-tabs { display: inline-flex; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 3px; gap: 2px; }
-.toc-tab {
-  border: none; background: none; color: var(--muted);
-  font-size: 13px; font-weight: 600; font-family: inherit;
-  padding: 7px 16px; border-radius: 999px; cursor: pointer;
-  transition: color .15s ease, background-color .15s ease;
-}
-.toc-tab.active { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
-.toc-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; margin: 8px 0 4px; padding: 0 12px; font-size: 15px; }
-.toc-row {
-  display: flex; align-items: center; gap: 10px;
-  width: 100%;
-  padding: 11px 8px;
-  border: none; border-bottom: 1px solid var(--border);
-  background: none; color: var(--text); font-family: inherit; font-size: 14px;
-  text-align: left; cursor: pointer;
-}
-.toc-row:last-child { border-bottom: none; }
-.toc-row:hover .toc-title { color: var(--accent); }
-.toc-main { flex: 1; min-width: 0; }
-.toc-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.toc-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
-.toc-page { flex: 0 0 auto; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.toc-empty { color: var(--muted); padding: 24px 8px; text-align: center; font-size: 14px; }
-
-/* RTL: dropdowns flip with the row */
-html[dir="rtl"] .dd-menu { left: auto; right: 0; }
-html[dir="rtl"] .dd-menu.right-align { right: auto; left: 0; }
-
-
-/* Orientation: поворачиваем ВСЁ приложение целиком */
-html[data-css-rotate] {
-  overflow: hidden;
-  width: 100vw;
-  height: 100dvh;
-}
-
-html[data-css-rotate="90"] body {
-  position: fixed;
-  top: 0; left: 0;
-  width: 100dvh;
-  height: 100vw;
-  transform-origin: 0 0;
-  transform: translateX(100vw) rotate(90deg);
-}
-
-html[data-css-rotate="270"] body {
-  position: fixed;
-  top: 0; left: 0;
-  width: 100dvh;
-  height: 100vw;
-  transform-origin: 0 0;
-  transform: translateY(100dvh) rotate(-90deg);
-}
-
-html[data-css-rotate="180"] body {
-  position: fixed;
-  top: 0; left: 0;
-  width: 100vw;
-  height: 100dvh;
-  transform-origin: center center;
-  transform: rotate(180deg);
-}
-
-/* Внутри повёрнутого body все элементы занимают 100% его габаритов */
-html[data-css-rotate] .reader-root {
-  width: 100%;
-  height: 100%;
-  max-height: none;
-  inset: 0;
-}
-
-/* Возвращаем отступ 64px снизу, когда таббар виден */
-html[data-css-rotate] .rbody {
-  bottom: calc(64px + env(safe-area-inset-bottom));
-}
-html[data-css-rotate] .reader-root.bars-off .rbody {
-  bottom: 0;
-}
-html[data-css-rotate] .settings-pop,
-html[data-css-rotate] .bottom-progress {
-  bottom: calc(64px + env(safe-area-inset-bottom));
-}
-html[data-css-rotate] .reader-root.bars-off .settings-pop,
-html[data-css-rotate] .reader-root.bars-off .bottom-progress {
-  bottom: 0;
-}
-
-
-/* ============================================================
-   LOCAL DICTIONARY BOTTOM SHEET
-   ============================================================ */
-.sheet { position: fixed; inset: 0; z-index: 9500; display: flex; align-items: flex-end; justify-content: center; }
-.sheet[hidden] { display: none; }
-.sheet-backdrop { position: absolute; inset: 0; background: rgba(0,0,0,.35); animation: fadeIn .15s ease-out; }
-.sheet-panel {
-  position: relative; width: 100%; max-width: 640px; max-height: 70vh; max-height: 70dvh; display: flex; flex-direction: column;
-  background: var(--bg); color: var(--text); border: 1px solid var(--border); border-bottom: none;
-  border-radius: 18px 18px 0 0; box-shadow: var(--shadow-lg);
-  padding: 6px 16px calc(14px + env(safe-area-inset-bottom));
-  animation: sheetUp .2s ease-out; outline: none; transition: transform .15s ease;
-}
-@keyframes sheetUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
-.sheet-grab { width: 44px; height: 5px; border-radius: 3px; background: var(--border); margin: 4px auto 6px; touch-action: none; padding: 8px 0; background-clip: content-box; }
-.sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.ds-title { min-width: 0; }
-.ds-word { font-size: 24px; font-weight: 700; overflow-wrap: anywhere; }
-.ds-ipa { font-size: 15px; color: var(--muted); margin-top: 2px; }
-.ds-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; margin: 8px 0 12px; font-size: 16px; line-height: 1.5; }
-.ds-entry + .ds-entry { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
-.ds-head { font-weight: 700; margin-bottom: 4px; }
-.ds-def { overflow-wrap: anywhere; }
-.ds-empty { color: var(--muted); }
-.sheet-actions .btn { width: 100%; min-height: 46px; font-size: 16px; }
-
-/* chrome never selects text by accident */
-.bnav, .rtb, .settings-pop, .bottom-progress, .toc-head, .toolbar, .view-head, .fab, .sheet-head, .stat-grid { -webkit-user-select: none; user-select: none; }
-body { touch-action: pan-x pan-y; }   /* no browser pinch-zoom of the app UI */
-.modal-box:focus, .sheet-panel:focus { outline: none; }
-
-/* Settings → "Translation above saved words" OFF (EPUB frames get the same rule through Reader.updateStyles) */
-html.no-gloss .rt-vocab[data-tr]::before { display: none; }
-
-/* ============================================================
-   SETTINGS: DICTIONARY MANAGEMENT (URL templates / URI schemes per language)
-   ============================================================ */
-.dm-row { padding: 10px 0; border-bottom: 1px solid var(--border); }
-.dm-row:last-child { border-bottom: none; }
-.dm-lang { font-weight: 700; font-size: 14px; margin-bottom: 6px; }
-.dm-fields { display: grid; grid-template-columns: 1fr; gap: 8px; }
-@media (min-width: 560px) { .dm-fields { grid-template-columns: 1fr 1fr; } }
-.dm-field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-.dm-ctrl { display: flex; align-items: center; gap: 6px; }
-.dm-ctrl .dm-inp { flex: 1; min-width: 0; height: 38px; padding: 6px 10px; font-size: 13px; }
-.dm-reset { flex: 0 0 auto; height: 38px; padding: 0 12px; font-size: 13px; }
-
-.flag-ico {
-  width: 20px;
-  height: 14px;
-  border-radius: 2px;
-  object-fit: cover;
-  flex: 0 0 auto;
-  box-shadow: 0 0 0 1px rgba(127, 127, 127, 0.25);
-}
-.flag-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 14px;
-  border-radius: 2px;
-  background: var(--border);
-  font-size: 9px;
-  font-weight: 700;
-  flex: 0 0 auto;
-}
-.lang-picker { position: relative; display: inline-block; }
-.lang-picker-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 40px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 14px;
-  cursor: pointer;
-}
-.lang-picker-btn:hover { border-color: var(--accent); }
-.lang-picker-menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 4px);
-  min-width: 210px;
-  max-height: 280px;
-  overflow-y: auto;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: var(--shadow-lg);
-  padding: 4px;
-  z-index: 80;
-}
-.lang-picker-menu[hidden] { display: none; }
-
-#spLangBtn, #spLangCode {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-#spLangBtn span, #spLangCode span {
-  max-width: 78px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Компактное выравнивание #settingsPop ровно в 2 строки */
-#settingsPop .sp-single {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 4px 6px;
-  max-width: 540px;
-  margin: 0 auto;
-}
-
-#settingsPop .sp-grp {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: 2px;
-  padding: 2px;
-  height: 32px;
-}
-
-#settingsPop .chip.sm {
-  height: 26px;
-  padding: 0 6px;
-  white-space: nowrap;
-}
-
-/* Ограничиваем ширину кнопки языка и шрифта, чтобы они не ломали строку */
+/* Compact widths for the chips of the single row (language / font buttons) */
 #spLangBtn, #spLangCode {
   display: inline-flex;
   align-items: center;
@@ -1833,70 +1535,42 @@ html.no-gloss .rt-vocab[data-tr]::before { display: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#settingsPop .font-dd-btn {
-  width: 96px;
-  height: 26px;
-  padding: 0 6px;
+.font-dd-btn { width: 96px; height: 26px; padding: 0 6px; }
+.font-dd-btn #spFontCur {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dd-menu.font-menu { min-width: 185px; }
+
+/* Narrow phones: tighten the row (still ONE line — it scrolls when needed) */
+@media (max-width: 420px) {
+  .sp-single { gap: 4px; }
+  .sp-grp .chip.sm { padding: 0 6px; }
+  .font-dd-btn { width: 88px; }
+  .sp-slider { flex: 0 0 136px; min-width: 96px; }
 }
 
-/* Слайдеры занимают оставшееся место в своей строке, не падая на 3-ю */
-#settingsPop .sp-slider {
-  flex: 1 1 130px;
-  min-width: 110px;
-  max-width: 240px;
-}
-
-
-/* Вертикальная ориентация (портрет): 2 компактные строки */
-#settingsPop .sp-single {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 4px 6px;
-  max-width: 560px;
-  margin: 0 auto;
-}
-
-/* Горизонтальная ориентация (системный landscape или поворот 90° / 270°):
-   растягиваем на 100% ширины и ставим ВСЁ в 1 строку */
+/* Landscape (system or the programmatic 90°/270° rotation): one full-width line */
 @media (orientation: landscape) and (min-width: 520px) {
-  #settingsPop .sp-single {
-    flex-wrap: nowrap;
-    max-width: 100%;
-    justify-content: space-between;
-    gap: 6px;
-  }
-  #settingsPop .sp-slider {
-    flex: 1 1 90px;
-    min-width: 80px;
-    max-width: 200px;
-  }
+  .sp-single { justify-content: space-between; gap: 6px; }
+  .sp-slider { flex: 1 1 120px; max-width: 220px; }
 }
-
-html[data-css-rotate="90"] #settingsPop .sp-single,
-html[data-css-rotate="270"] #settingsPop .sp-single {
+html[data-css-rotate="90"] .sp-single,
+html[data-css-rotate="270"] .sp-single {
   flex-wrap: nowrap;
   max-width: 100%;
   justify-content: space-between;
   gap: 6px;
 }
-
-html[data-css-rotate="90"] #settingsPop .sp-slider,
-html[data-css-rotate="270"] #settingsPop .sp-slider {
-  flex: 1 1 90px;
-  min-width: 80px;
-  max-width: 200px;
+html[data-css-rotate="90"] .sp-slider,
+html[data-css-rotate="270"] .sp-slider {
+  flex: 1 1 120px;
+  max-width: 220px;
 }
-
-/* На узких экранах в горизонтальном режиме чуть компактнее шрифт и язык, чтобы оба ползунка имели ход */
-html[data-css-rotate="90"] #settingsPop .font-dd-btn,
-html[data-css-rotate="270"] #settingsPop .font-dd-btn {
-  width: 82px;
-}
+html[data-css-rotate="90"] .font-dd-btn,
+html[data-css-rotate="270"] .font-dd-btn { width: 82px; }
 html[data-css-rotate="90"] #spLangBtn span,
 html[data-css-rotate="270"] #spLangBtn span,
 html[data-css-rotate="90"] #spLangCode span,
-html[data-css-rotate="270"] #spLangCode span {
-  max-width: 54px;
-}
+html[data-css-rotate="270"] #spLangCode span { max-width: 54px; }

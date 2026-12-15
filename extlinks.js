@@ -8,11 +8,17 @@
  * ANDROID APPS open DIRECTLY when installed:
  *   - Dictionary apps speak the ColorDict intent API. The intent:// link carries a valid `action`
  *     (colordict.intent.action.SEARCH) AND a valid `package`, so Android launches the installed app directly
- *     instead of bouncing to Google Play. S.browser_fallback_url (the app's Play Store page) is used only
- *     when the app is NOT installed.
+ *     instead of bouncing to Google Play. S.browser_fallback_url (the app's Play Store page or the equivalent
+ *     web service) is used only when the app is NOT installed.
  *   - Translator apps are launched through intent:// links with `scheme`, `action=android.intent.action.VIEW`
  *     and `package`; the web page is the fallback when the app is missing.
  *   - Apps with a public custom URI scheme (e.g. MDict's mdict://) are opened through that scheme directly.
+ *
+ * BROWSER FALLBACK: build() returns { url, fallback } — `fallback` is the preset's standard https:// page.
+ * open(url, fallback) opens http(s) links in a new tab; for a custom scheme / intent:// link it navigates,
+ * then verifies that something actually took over (the page must have lost visibility). When nothing did —
+ * no handler for the scheme — the https fallback page is opened in the browser instead, so the user never
+ * hits a dead "scheme does not have a registered handler" end.
  *
  * Every preset can be overridden per language in Settings → "Dictionaries & translators" (a non-empty custom
  * template always wins over the preset; "Reset" clears the override back to the preset default).
@@ -126,7 +132,8 @@
    *      A NON-EMPTY `custom` template always wins over the preset (Settings → Dictionaries & translators).
    * ctx: { word, from, to, nameOf(code) -> English name, platform?, web? }
    *      ctx.web = true forces the standard https:// web page (online services never launch a native intent).
-   * → { url } or { error: 'notConfigured' | 'unsupported' }
+   * → { url, fallback } or { error: 'notConfigured' | 'unsupported' }
+   *   `fallback` is the preset's https:// page, used by open() when a custom scheme found no handler.
    */
   function build(kind, cfg, ctx) {
     var list = kind === 'translator' ? TRANSLATORS : DICTIONARIES;
@@ -161,16 +168,40 @@
     }
     // Android intent: the browser fallback URL must be percent-encoded as a whole, after substitution
     var out = fill(tpl.replace('{@web}', fb ? encodeURIComponent(fill(fb)) : ''));
-    return { url: out };
+    // A custom template with a non-web scheme gets the preset's https page as its fallback
+    if (!fb && !/^https?:/i.test(out) && cfg.preset && cfg.preset !== 'custom') {
+      var pp = find(list, cfg.preset);
+      if (pp) fb = pp.web || (pp.urls && pp.urls.web) || '';
+    }
+    // the returned fallback is the FILLED https page (open() navigates it when the scheme has no handler)
+    return { url: out, fallback: /^https?:/i.test(out) ? '' : (fb ? fill(fb) : '') };
   }
 
-  /** Opens the URL: http(s) in a new tab/window, everything else (intent:, custom schemes) via navigation. */
-  function open(url) {
+  /** Opens the URL: http(s) in a new tab/window, everything else (intent:, custom schemes) via an anchor
+   *  navigation. When the custom scheme found no handler (the page never lost visibility), the https
+   *  `fallback` page is opened in the browser instead — never a dead "unregistered scheme" end. */
+  function open(url, fallback) {
     if (/^https?:/i.test(url)) {
       var w = window.open(url, '_blank', 'noopener');
       if (!w) window.location.href = url;           // popup blocker: navigate in this tab instead
-    } else {
-      window.location.href = url;                   // intent:// carries S.browser_fallback_url for the no-app case
+      return;
+    }
+    // intent:// carries S.browser_fallback_url for the no-app case; the anchor click works from any context
+    // (page, PWA standalone window) without leaving a history entry behind.
+    var a = document.createElement('a');
+    a.href = url;
+    a.setAttribute('rel', 'noopener');
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    if (fallback && /^https?:/i.test(fallback)) {
+      setTimeout(function () {
+        if (document.visibilityState === 'visible') {          // nothing took over: no handler for the scheme
+          var fw = window.open(fallback, '_blank', 'noopener');
+          if (!fw) window.location.href = fallback;
+        }
+      }, 400);
     }
   }
 

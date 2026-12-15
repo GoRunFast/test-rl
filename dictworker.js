@@ -10,8 +10,10 @@ try { importScripts('lib/xz-decompress.min.js'); } catch (e) { /* optional tier 
 DictCore.setLibs({ fflate: self.fflate, JSZip: self.JSZip, xz: self['xz-decompress'] });
 
 // Larger write batches = fewer IndexedDB transactions/commits while importing FreeDict/WikDict archives
-// (hundreds of thousands of rows). Still chunked so progress keeps flowing and terminate() stays immediate.
-var CHUNK = 5000;
+// (hundreds of thousands of rows). Still chunked so progress keeps flowing and terminate() stays immediate;
+// the macrotask yield between chunks also lets pending worker messages (e.g. terminate) run at once.
+var CHUNK = 8000;
+var yieldNow = function () { return new Promise(function (r) { setTimeout(r, 0); }); };
 
 function post(stage, pct) { self.postMessage({ type: 'progress', stage: stage, pct: Math.round(pct) }); }
 
@@ -44,7 +46,7 @@ function run(msg) {
         var part = rows.slice(i, i + CHUNK); i += CHUNK;
         return db.dictEntries.bulkPut(part).then(function () {
           post('store', 60 + 38 * Math.min(1, i / rows.length));
-          return next();
+          return yieldNow().then(next);           // yield: stay responsive to terminate()/progress paints
         });
       }
       return next();

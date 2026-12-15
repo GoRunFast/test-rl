@@ -313,9 +313,10 @@
     var relayout = function () {
       apply();
       var s = probe();
-      // The Android URL bar collapsing/expanding changes the visible viewport a little: that is NOT a book
-      // re-layout (re-flowing on every such tick is what made heavy EPUBs jitter and jump while scrolling).
-      if (Math.abs(s.w - last.w) < 1 && Math.abs(s.h - last.h) < 70) return;
+      // Only a real WIDTH change re-flows the open book (rotation, window resize). Height-only changes — the
+      // Android URL bar collapsing/expanding, the reading bars toggling — must NOT re-layout: re-flowing a
+      // heavy EPUB on every such tick is what made it jitter, jump and freeze while scrolling.
+      if (Math.abs(s.w - last.w) < 1) { last = s; return; }
       last = s;
       clearTimeout(state.viewportTimer);
       state.viewportTimer = setTimeout(function () {
@@ -706,21 +707,45 @@
     });
 
     if (pop) {
-      // Keep the selection alive while tapping the popup. preventDefault() on pointerdown would swallow the
-      // subsequent click on iOS Safari (dead buttons on mobile); only the propagation is stopped, and the
-      // activation handles touch/pen (pointerup) and mouse (click) itself — never both for one tap.
-      pop.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
-      var acted = 0;
+      // ---- selection popup: one robust activation path for touch, pen, mouse and keyboard ----
+      // The press never reaches the reader (no long-press timer, no blank-tap logic); only the propagation
+      // is stopped — preventDefault() on pointerdown would swallow the subsequent click on iOS Safari
+      // (that was the dead-buttons-on-mobile bug).
+      ['pointerdown', 'touchstart'].forEach(function (t) {
+        pop.addEventListener(t, function (e) { e.stopPropagation(); }, { passive: true });
+      });
+      pop.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+      var lastAct = 0;
       var act = function (e) {
-        var btn = e.target && e.target.closest ? e.target.closest('.sel-btn') : null;
+        if (e) { e.stopPropagation(); e.preventDefault(); }
+        var btn = e && e.target && e.target.closest ? e.target.closest('.sel-btn') : null;
         if (!btn) return;
         var s = state.selection;
-        if (!s) { pop.hidden = true; return; }        // stale popup (book reopened / selection lost): just dismiss it
+        state.selection = null;                      // consumed: a stale selection can never re-run an action
+        pop.hidden = true;
+        state.lastSelClearAt = Date.now();
+        if (!s) return;                              // stale popup (book reopened / selection lost): just dismiss it
         Reader.clearSelection();
         handleSelectionAction(btn.getAttribute('data-action'), s);
       };
-      pop.addEventListener('pointerup', function (e) { if (e.pointerType === 'mouse') return; acted = Date.now(); act(e); });
-      pop.addEventListener('click', function (e) { if (Date.now() - acted < 400) return; act(e); });
+      // Touch / pen act on pointerup; mouse acts on the follow-up click. The timestamp guard makes sure one
+      // physical tap can never trigger BOTH paths (browsers fire pointerup AND click for one tap), and a
+      // busy main thread that delays the click by a few hundred ms cannot re-run the action either.
+      pop.addEventListener('pointerup', function (e) {
+        if (e.pointerType === 'mouse') return;        // mouse path: act on click only
+        lastAct = Date.now();
+        act(e);
+      });
+      pop.addEventListener('click', function (e) {
+        if (Date.now() - lastAct < 600) return;
+        lastAct = Date.now();
+        act(e);
+      });
+      pop.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        var b = e.target && e.target.closest ? e.target.closest('.sel-btn') : null;
+        if (b) { lastAct = Date.now(); act(e); }
+      });
     }
     // Outside press (toolbar, nav, anywhere but the reader body / popup) and Esc / resize dismiss the popup
     document.addEventListener('pointerdown', function (e) {
@@ -783,14 +808,14 @@
         if (alt) { cfg = alt; buildKind = kind === 'dict' ? 'translator' : 'dict'; }
       }
       // An online (web-row) service always opens its standard https:// URL in the browser; only an explicitly
-      // chosen external APP launches a native intent:// (which carries its own browser fallback).
+      // chosen external APP launches a native intent:// (which now carries its own browser fallback).
       var web = !!(cfg && typeof cfg === 'object' && cfg.via === 'web');
       var r = ExtLinks.build(buildKind === 'dict' ? 'dict' : 'translator', cfg, {
         word: sel.text, from: lang, to: to, nameOf: languageEnglishName, web: web
       });
       if (r.error === 'unsupported') { UI.toast(I18N.t('platformUnsupported'), 'warn'); return; }
       if (r.error) { UI.toast(I18N.t('notConfigured'), 'warn'); return; }
-      ExtLinks.open(r.url);
+      ExtLinks.open(r.url, r.fallback);
     });
   }
 
@@ -1052,6 +1077,26 @@
   }
 
   // ---- Custom dropdowns (upward-opening, shared by both panels) ----
+  /** The settings-pop row scrolls horizontally on narrow screens (single-row layout); a menu opening
+   *  upward inside it would be clipped by the scroller, so it is re-anchored as a position:fixed layer
+   *  at the button's live viewport position (fixed elements escape overflow clipping). */
+  function pinDD(m) {
+    var btn = m.parentElement && m.parentElement.querySelector('[aria-haspopup]');
+    if (!btn) return;
+    var r = btn.getBoundingClientRect();
+    var w = m.offsetWidth, h = m.offsetHeight;
+    if (!w || !h) return;
+    var left = m.classList.contains('right-align') ? r.right - w : r.left;
+    left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
+    var top = r.top - h - 6;
+    if (top < 8) top = r.bottom + 6;                  // not enough room above: open downwards instead
+    m.style.position = 'fixed';
+    m.style.left = Math.round(left) + 'px';
+    m.style.top = Math.round(top) + 'px';
+    m.style.zIndex = '300';
+  }
+  function unpinDD(m) { m.style.position = ''; m.style.left = ''; m.style.top = ''; m.style.zIndex = ''; }
+
   function toggleDD(e, id) {
     var m = $(id); if (!m) return;
     if (e) { e.stopPropagation(); e.preventDefault(); }
@@ -1059,6 +1104,9 @@
     closeAllDDs();
     if (!wasOpen) {
       m.classList.add('open');
+      // pinned only inside the horizontally scrolling settings panel, and only outside CSS rotation
+      // (in rotated mode <body> carries the transform that becomes the fixed layer's containing block)
+      if (m.closest('.settings-pop') && !document.documentElement.dataset.cssRotate) pinDD(m);
       var btn = m.closest('.dd-wrap') && m.closest('.dd-wrap').querySelector('[aria-haspopup]');
       if (btn) btn.setAttribute('aria-expanded', 'true');
     }
@@ -1067,6 +1115,7 @@
   function closeAllDDs() {
     document.querySelectorAll('.dd-menu.open').forEach(function (m) {
       m.classList.remove('open');
+      unpinDD(m);
       var btn = m.closest('.dd-wrap') && m.closest('.dd-wrap').querySelector('[aria-haspopup]');
       if (btn) btn.setAttribute('aria-expanded', 'false');
     });
@@ -1389,6 +1438,10 @@
 
     // Orientation or zoom changed anywhere (Settings tab, system rotation, boot load): sync both dropdowns + summary
     Display.onChange(function () { updateOrientUI(); });
+
+    // A viewport resize re-pins any open pinned dropdown (and closing everything is the safest reaction —
+    // its anchor may be scrolled out of sight inside the single-row panel).
+    window.addEventListener('resize', function () { closeAllDDs(); }, { passive: true });
   }
 
 
@@ -2299,6 +2352,15 @@ function bindSettingsEvents() {
     return kind === 'dict' ? (lang.extDict || lang.externalDict) : (lang.extTrans || lang.externalTranslator);
   }
 
+  /** True when a config row actually names a service. An empty legacy object {preset:'',custom:''} is NOT a
+   *  configuration — treating it as one made "External dictionary" error with "Not configured" even though
+   * an online translator (e.g. Yandex Translate) was set up for the language. */
+  function langCfgHas(cfg) {
+    if (!cfg) return false;
+    if (typeof cfg === 'string') return !!cfg.trim();
+    return !!(langPresetOfCfg(cfg) || langCustomOfCfg(cfg));
+  }
+
   /** Runtime config for a dictionary/translator action: the saved dialog row first, then the legacy slot. */
   function langCfgForKind(lang, kind) {
     var rows = lang ? [lang.app, lang.online] : [];
@@ -2306,9 +2368,10 @@ function bindSettingsEvents() {
       var row = rows[i];
       if (!row) continue;
       var preset = langPresetOfCfg(row), rowKind = row.kind || langPresetKind(preset);
-      if (rowKind === kind) return row;
+      if (rowKind === kind && langCfgHas(row)) return row;
     }
-    return lang ? langCfgOf(lang, kind) : null;
+    var legacy = lang ? langCfgOf(lang, kind) : null;
+    return langCfgHas(legacy) ? legacy : null;
   }
 
   function langPresetOfCfg(cfg) {

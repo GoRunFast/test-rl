@@ -476,7 +476,7 @@ const Reader = (() => {
       startFrac = Math.min(1, Math.max(0, at - (startPage - 1)));
     }
     const inner = document.createElement('div'); inner.className = 'pdf-inner'; wrap.replaceChildren(inner); // pages live in .pdf-inner (relative box; wide when zoomed)
-    let W = 0, cw = 0, raf = 0, zoomBuilt = 0, userMoved = false, settling = true; c.page = startPage; c.frac = startFrac;
+    let W = 0, cw = 0, raf = 0, zoomBuilt = 0, userMoved = false, settling = true, building = 0; c.page = startPage; c.frac = startFrac;
     // A real gesture must win over the delayed restore below (a scroll event cannot tell us apart).
     ['pointerdown', 'touchstart', 'wheel', 'keydown'].forEach(ev =>
       wrap.addEventListener(ev, () => { userMoved = true; settling = false; }, { passive: true, signal: c.ac.signal }));
@@ -506,6 +506,11 @@ const Reader = (() => {
         const cv = document.createElement('canvas'); cv.width = Math.round(vp.width * dpr); cv.height = Math.round(vp.height * dpr);
         el.append(cv);
         task = el._task = page.render({ canvasContext: cv.getContext('2d'), viewport: vp, transform: [cv.width / vp.width, 0, 0, cv.height / vp.height, 0, 0] });
+        // pdf.js rejects this promise with RenderingCancelledException when the task is cancelled on purpose
+        // (release() while fast-scrolling / zooming). Attaching the no-op catch HERE — at creation, before any
+        // await — guarantees the rejection is ALWAYS handled, no matter when release() lands relative to the
+        // awaits below. The `await task.promise` inside the try/catch still handles it for control flow.
+        try { task.promise.catch(() => {}); } catch (e) {}
         const tc = await page.getTextContent();
         if (el._gen !== gen) { try { task.cancel(); } catch (e) {} return; }
         const layer = textLayer(tc, vp);
@@ -514,7 +519,9 @@ const Reader = (() => {
         await task.promise;
       } catch (e) {
         if (el._gen === gen) el._on = false;
-        if (!e || e.name !== 'RenderingCancelledException') throw e;   // cancellation = intended during fast scrolling / zooming
+        // RenderingCancelledException = intended cancellation during fast scrolling / zooming: silently suppressed.
+        // Everything else (real errors) still surfaces through the IntersectionObserver callback's .catch().
+        if (!e || e.name !== 'RenderingCancelledException') throw e;
       } finally {
         // abandoned mid-flight (page released while getPage/getTextContent was pending): keep the rejection handled
         if (task && el._gen !== gen) { try { task.promise.catch(() => {}); } catch (e) {} }
@@ -550,61 +557,76 @@ const Reader = (() => {
       }
     };
     c.goToPage = n => c.goToProgress({ location: Math.min(N, Math.max(1, n | 0)), frac: 0 });
-    c.goToItem = it => c.goToPage(it.page || 1);
+    // An outline item with no resolvable page number must never dump the user on page 1.
+    c.goToItem = it => { const p = it && Number(it.page); if (p >= 1) c.goToPage(p); };
     let zooming = false;
 
     /**
      * (Re)creates the page boxes for the current width; also used on resize / zoom.
      * focal/k (zoom commit): the content point {cx,cy} stays under the same screen point {sx,sy} after the
      * re-render — zooming is anchored to the pinch midpoint / slider focus instead of an arbitrary line.
+     * While a rebuild is in flight `building` suppresses scroll-driven position saves: the browser fires
+     * scroll/clamp events on the half-built scroller, and saving them is what corrupted the position after
+     * zooming (the horizontal/vertical viewport jumps) or on reopen.
      */
     const build = async (at, frac, focal, k) => {
       if (c.io) c.io.disconnect();
-      const rezoom = !!(focal && k && k !== 1);
-      zoomBuilt = Display.get().bookZoom;
-      W = wrap.clientWidth;
-      cw = Math.max(200, Math.min(W - 8, 900)) * zoomBuilt;
-      const h = (cw * base.height) / base.width;
-      const frag = document.createDocumentFragment();
+      building++;
+      try {
+        const rezoom = !!(focal && k && k !== 1);
+        zoomBuilt = Display.get().bookZoom;
+        W = wrap.clientWidth;
+        cw = Math.max(200, Math.min(W - 8, 900)) * zoomBuilt;
+        const h = (cw * base.height) / base.width;
+        const frag = document.createDocumentFragment();
 
-      for (let n = 1; n <= N; n++) {
-        const el = document.createElement('div');
-        el.className = 'pdf-page';
-        el.dataset.n = n;
-        el._gen = 0;
-        el.style.width = cw + 'px';
-        el.style.height = h + 'px';
-        frag.append(el);
+        for (let n = 1; n <= N; n++) {
+          const el = document.createElement('div');
+          el.className = 'pdf-page';
+          el.dataset.n = n;
+          el._gen = 0;
+          el.style.width = cw + 'px';
+          el.style.height = h + 'px';
+          frag.append(el);
+        }
+
+        // Сначала подменяем DOM и сразу выставляем скролл, не сбрасывая transform раньше времени
+        inner.style.transform = '';
+        inner.style.willChange = '';
+        inner.replaceChildren(frag);
+
+        const box = inner.children[Math.min(N, Math.max(1, at)) - 1];
+        if (rezoom) {
+          wrap.scrollTop = Math.max(0, focal.cy * k - focal.sy);
+          wrap.scrollLeft = Math.max(0, focal.cx * k - focal.sx);
+        } else if (box) {
+          wrap.scrollTop = Math.max(0, box.offsetTop + (frac || 0) * box.offsetHeight - wrap.clientHeight * 0.3);
+        }
+
+        zooming = false;
+        if (box) await draw(box); // Сначала рисуем текущую страницу, чтобы не было мигания
+
+        c.io = new IntersectionObserver(es => es.forEach(en => {
+          if (en.isIntersecting) draw(en.target).catch(e => {
+            // RenderingCancelledException from an intentionally cancelled task is never an error; log the rest only.
+            if (e && e.name === 'RenderingCancelledException') return;
+            console.warn('PDF page', en.target.dataset.n, e);
+          });
+          else release(en.target);
+        }), { root: wrap, rootMargin: '1500px 0px' });
+        [...inner.children].forEach(el => c.io.observe(el));
+
+        sync();
+      } finally {
+        // keep the guard up until any scroll event fired by the rebuild itself has been delivered
+        requestAnimationFrame(() => { building = Math.max(0, building - 1); });
       }
-
-      // Сначала подменяем DOM и сразу выставляем скролл, не сбрасывая transform раньше времени
-      inner.style.transform = '';
-      inner.style.willChange = '';
-      inner.replaceChildren(frag);
-
-      const box = inner.children[Math.min(N, Math.max(1, at)) - 1];
-      if (rezoom) {
-        wrap.scrollTop = Math.max(0, focal.cy * k - focal.sy);
-        wrap.scrollLeft = Math.max(0, focal.cx * k - focal.sx);
-      } else if (box) {
-        wrap.scrollTop = Math.max(0, box.offsetTop + (frac || 0) * box.offsetHeight - wrap.clientHeight * 0.3);
-      }
-
-      zooming = false;
-      if (box) await draw(box); // Сначала рисуем текущую страницу, чтобы не было мигания
-
-      c.io = new IntersectionObserver(es => es.forEach(en => {
-        if (en.isIntersecting) draw(en.target).catch(e => console.warn('PDF page', en.target.dataset.n, e));
-        else release(en.target);
-      }), { root: wrap, rootMargin: '1500px 0px' });
-      [...inner.children].forEach(el => c.io.observe(el));
-
-      sync();
     };
 
 
     wrap.addEventListener('scroll', () => {
       clearSel();
+      if (building) return;                                  // mid-rebuild geometry is NOT the user's position: never save it
       // During the restore window a browser-initiated scroll (URL bar collapse, late layout, keyboard) snaps
       // back to the saved page instead of overwriting the position with an intermediate (wrong) one.
       if (settling && !userMoved) { requestAnimationFrame(applyRestore); return; }
@@ -655,8 +677,8 @@ const Reader = (() => {
     // Re-apply the saved page after the browser has finished laying out the scroller (rotation / font metrics can
     // otherwise reset scrollTop to 0 before the first paint). Never fights a real user gesture.
     if (startPage > 1 || startFrac > 0) {
-      requestAnimationFrame(() => { applyRestore(); setTimeout(applyRestore, 120); setTimeout(applyRestore, 400); });
-      setTimeout(() => { settling = false; }, 900);
+      requestAnimationFrame(() => { applyRestore(); setTimeout(applyRestore, 120); setTimeout(applyRestore, 400); setTimeout(applyRestore, 700); });
+      setTimeout(() => { settling = false; }, 1200);
     } else settling = false;
     return N;
   }
@@ -672,11 +694,12 @@ const Reader = (() => {
       (document.documentElement.classList.contains('no-gloss') ? '.rt-vocab[data-tr]::before{display:none}' : '');
   };
 
-  async function openEPUB(buf, cfi, prog, c) {
+  async function openEPUB(buf, saved, prog, c) {
     if (!window.ePub) throw new Error('EPUB engine is not loaded.');
     if (!window.JSZip) throw new Error('JSZip is not loaded (needed by epub.js).');
 
     const paged = mode === 'page', cs = getComputedStyle(document.documentElement), v = k => cs.getPropertyValue(k).trim(), I = x => [x, true];
+    const sv = saved || {};
     const book = c.epub = ePub(buf.slice(0), { openAs: 'binary' });
 
     // Fail fast if the archive can't be opened
@@ -707,6 +730,41 @@ const Reader = (() => {
     };
     c.applyEpubFont();
     c.relayout = () => { try { rend.resize(); } catch (e) {} };
+
+    // ---- exact position restore: resolve a saved CFI to its DOM range, then align it to the top edge ----
+    // epub.js's continuous manager only scrolls near the target on display(cfi); this pass lands the EXACT
+    // character back on the first line (that "near, but not directly there" jump is what was reported).
+    let userTouched = false;
+    ['pointerdown', 'touchstart', 'wheel', 'keydown'].forEach(ev =>
+      eWrap.addEventListener(ev, () => { userTouched = true; }, { passive: true, signal: c.ac.signal }));
+    const alignToCfi = (cfi, off, force) => {
+      if (cur !== c || !cfi || paged) return;
+      if (!force && userTouched) return;          // a real gesture always wins over the delayed alignment
+      if (!window.ePub || !ePub.CFI) return;
+      for (const ct of rend.getContents()) {
+        try {
+          const doc = ct.document; if (!doc || !doc.body) continue;
+          const cont = rend.manager && rend.manager.container; if (!cont) continue;
+          const r = new ePub.CFI(cfi).toRange(doc);
+          if (!r || !r.startContainer) continue;
+          const rects = [...r.getClientRects()].filter(k => k.width || k.height);
+          const rect = rects.length ? rects[0] : r.getBoundingClientRect();
+          if (!rect || (!rect.top && !rect.height)) continue;
+          const fe = doc.defaultView.frameElement, fr = fe ? fe.getBoundingClientRect() : { top: 0, left: 0 };
+          const cr = cont.getBoundingClientRect();
+          const elTop = fr.top + rect.top;   // iframe-local rect -> main-document coordinates (1:1 via frame rect)
+          const target = Math.max(0, cont.scrollTop + (elTop - cr.top) - (off == null ? 6 : off));
+          if (Math.abs(target - cont.scrollTop) > 1) cont.scrollTop = target;
+          return;
+        } catch (e) {}
+      }
+    };
+    const alignSoon = (cfi, force) => {
+      setTimeout(() => alignToCfi(cfi, 6, force), 60);
+      setTimeout(() => alignToCfi(cfi, 6, force), 350);
+      setTimeout(() => alignToCfi(cfi, 6, force), 900);   // heavy sections finish laying out late
+    };
+
     // Smooth zoom: scale the rendered book with a transform while pinching — around the pinch midpoint, so the
     let epubAnchorCfi = null, epubOrigin = null;
     c.preview = z => {
@@ -729,7 +787,11 @@ const Reader = (() => {
       if (epubAnchorCfi) {
         const target = epubAnchorCfi;
         epubAnchorCfi = null;
-        try { rend.display(target); } catch (e) {} // Возвращаем экран ровно к той же строчке после смены шрифта
+        try {
+          // Возвращаем экран ровно к той же строчке после смены шрифта — и выравниваем её точно к верхней кромке
+          // (force: the zoom commit is a programmatic change, the pinch itself must not cancel the realignment)
+          rend.display(target).then(() => alignSoon(target, true)).catch(() => {});
+        } catch (e) {}
       }
     };
 
@@ -754,7 +816,12 @@ const Reader = (() => {
       } catch (e) {}
       return null;
     };
-    c.snap = () => { const l = rend.currentLocation && rend.currentLocation(); const s = l && l.start; const cfi = c.exactCfi() || (s && s.cfi); return cfi ? { cfi } : null; };
+    c.snap = () => {
+      const l = rend.currentLocation && rend.currentLocation(), s = l && l.start;
+      const cfi = c.exactCfi() || (s && s.cfi);
+      // cfi = exact character-level anchor; cfi2 = epub.js's own paragraph-level location (restore fallback)
+      return cfi ? { cfi: cfi, cfi2: (s && s.cfi) || null } : null;
+    };
     // Progress panel / bookmark support: locations (or percent) based page info + jumps
     c.pageInfo = () => {
       let pct = 0;
@@ -797,7 +864,15 @@ const Reader = (() => {
             const doc = ct.document;
             const el = doc.getElementById(id) || doc.querySelector('[name="' + id.replace(/"/g, '\\"') + '"]');
             if (!el) continue;
-            if (paged) { el.scrollIntoView({ block: 'start' }); return; }
+            if (paged) {
+              // paged flow: displaying the heading's own range CFI opens the exact page (scrollIntoView cannot page)
+              try {
+                const r = doc.createRange(); r.selectNodeContents(el);
+                const cfi = ct.cfiFromRange(r);
+                if (cfi) { rend.display(cfi).catch(() => {}); return; }
+              } catch (e) {}
+              el.scrollIntoView({ block: 'start' }); return;
+            }
             const cont = rend.manager && rend.manager.container;
             if (!cont) { el.scrollIntoView({ block: 'start' }); return; }
             // Exact at any manager DOM nesting: the element's top edge goes 8px below the container's top edge.
@@ -813,7 +888,8 @@ const Reader = (() => {
         if (!frag) return;
         setTimeout(scrollFragment, 30);
         setTimeout(scrollFragment, 250);
-        setTimeout(scrollFragment, 600);   // one more retry: heavy sections finish laying out late
+        setTimeout(scrollFragment, 600);
+        setTimeout(scrollFragment, 1100);  // one more retry: heavy sections finish laying out late
       }).catch(() => {});
     };
 
@@ -824,6 +900,8 @@ const Reader = (() => {
       d.head.appendChild(st);
       d.documentElement.style.touchAction = paged ? 'pan-y' : 'pan-x pan-y';
       applyMarks(d.body);
+      // a real tap inside the book cancels any pending delayed CFI realignment (openEPUB's alignSoon)
+      d.addEventListener('pointerdown', () => { userTouched = true; }, { passive: true });
       attach(d.body, { signal: c.ac.signal, onSwipe: paged ? s => (s > 0 ? rend.next() : rend.prev()) : null, scroller: () => (paged ? null : rend.manager.container) });
       attachPinch(d.body, c.ac.signal, { focal: setPinchFocal, focalDone: clearPinchFocal });
       if (paged) d.addEventListener('keydown', key);
@@ -838,7 +916,7 @@ const Reader = (() => {
           try {
             const l = rend.currentLocation && rend.currentLocation(), s = l && l.start;
             const pc = s ? (book.locations && book.locations.length() ? book.locations.percentageFromCfi(s.cfi) : s.percentage || 0) : 0;
-            prog({ percentage: pc, cfi: c.exactCfi() || (s && s.cfi) });
+            prog({ percentage: pc, cfi: c.exactCfi() || (s && s.cfi), cfi2: (s && s.cfi) || null });
           } catch (e) {}
         }, 500);
       }, { passive: true });
@@ -847,12 +925,25 @@ const Reader = (() => {
     rend.on('relocated', l => {
       const s = l.start; if (!s) return; clearSel();
       const pc = book.locations && book.locations.length() ? book.locations.percentageFromCfi(s.cfi) : s.percentage || 0;
-      if (prog) prog({ percentage: pc, cfi: c.exactCfi() || s.cfi });
+      if (prog) prog({ percentage: pc, cfi: c.exactCfi() || s.cfi, cfi2: s.cfi || null });
     });
 
-    // Display the saved position. If the stored CFI fails, fall back to the start.
-    try { await rend.display(cfi || undefined); }
-    catch (e) { console.warn('[epub] display(cfi) failed, retrying from start', e); await rend.display(); }
+    // Display the saved position — exactly. Restore chain: exact character CFI → epub.js's paragraph CFI →
+    // percentage (locations / container scroll) → start; the exact CFI is then re-aligned to the top edge
+    // (display(cfi) itself only lands NEAR the target in the continuous manager).
+    const exact = sv.cfi || null, near = sv.cfi2 || null;
+    let restored = null;
+    try { await rend.display(exact || undefined); restored = exact; }
+    catch (e) {
+      console.warn('[epub] exact CFI restore failed, retrying with the paragraph CFI', e);
+      try { await rend.display(near || undefined); restored = near; }
+      catch (e2) {
+        console.warn('[epub] paragraph CFI restore failed, retrying from start', e2);
+        try { await rend.display(); } catch (e3) {}
+      }
+    }
+    if (restored) alignSoon(restored);
+    else if (sv.percentage != null) c.goToProgress({ percentage: sv.percentage });
 
     // Locations for progress % — do NOT await this before display, it's slow. Delayed further: generating
     // locations of a heavy book right after opening competes with the first render (that was the freeze).
@@ -1059,14 +1150,27 @@ const Reader = (() => {
     };
     c.goToItem = it => { const el = it && it.tp != null ? items[Math.min(items.length - 1, Math.max(0, it.tp))] : null; if (el) { wrap.scrollTop = el.offsetTop; sync(); } };
     wrap.addEventListener('pointerdown', () => { touched = true; }, { passive: true, signal: c.ac.signal });
+    let sraf = 0;
     const sync = () => { if (zA) return; last = calc(); if (prog) prog(last); };
     c.snap = calc;
-    wrap.addEventListener('scroll', () => { clearSel(); sync(); }, { passive: true, signal: c.ac.signal });
+    wrap.addEventListener('scroll', () => {
+      clearSel();
+      if (!sraf) sraf = requestAnimationFrame(() => { sraf = 0; sync(); });   // one calc per frame, not per scroll tick
+    }, { passive: true, signal: c.ac.signal });
     attach(wrap, { signal: c.ac.signal, scroller: () => wrap });
     attachPinch(wrap, c.ac.signal);
-    // zoom re-flows the text through a CSS variable (real time); the anchor keeps the same words under the top edge
-    c.preview = () => { if (!zA) zA = last || calc(); anchorSet(zA); };
-    c.commit = () => { anchorSet(zA || last); zA = null; sync(); };     // `last` = position before the re-flow, also for non-gesture zoom changes
+    // zoom re-flows the text through a CSS variable (real time); the anchor keeps the same words under the top edge.
+    // The anchor is re-applied inside ONE requestAnimationFrame per gesture tick (offsetTop reads + scrollTop
+    // writes on every touchmove were the layout thrash that froze the UI while zooming).
+    c.preview = () => {
+      if (!zA) zA = last || calc();
+      const a = zA;
+      if (!c._pvRaf) c._pvRaf = requestAnimationFrame(() => { c._pvRaf = 0; if (cur === c) anchorSet(a); });
+    };
+    c.commit = () => {
+      if (c._pvRaf) { cancelAnimationFrame(c._pvRaf); c._pvRaf = 0; }
+      anchorSet(zA || last); zA = null; sync();
+    };     // `last` = position before the re-flow, also for non-gesture zoom changes
     c.relayout = () => { if (last && last.tp != null) anchorSet(last); };
     const restore = () => { // saved position along whichever axis scrolls (paragraph anchor first, percentage as fallback)
       const mx = wrap.scrollWidth - wrap.clientWidth, my = wrap.scrollHeight - wrap.clientHeight;
@@ -1180,22 +1284,23 @@ const Reader = (() => {
     ['pdfWrap', 'epubWrap', 'textWrap'].forEach(i => { $(i).hidden = true; });
     const pr = p || {}, wrapId = { pdf: 'pdfWrap', epub: 'epubWrap' }[book.format] || 'textWrap';
     $(wrapId).hidden = false;
-    // Any change of the book area (rotation, horizontal margin, window resize) re-lays the book out.
-    // The Android URL bar collapsing/expanding also resizes the stage slightly: re-flowing a heavy book on
-    // every such tick is what made EPUBs jitter while scrolling — only a real size change re-lays it out.
+    // Any change of the book area re-lays the book out — but ONLY a real WIDTH change. Height-only changes
+    // (the Android URL bar collapsing/expanding, the reading bars toggling together) re-flowing a heavy
+    // EPUB on every such tick is exactly what made it jitter, jump and freeze while scrolling.
     const stage = $('bookStage');
     if (stage && window.ResizeObserver) {
       let sw = 0, sh = 0;
       c.ro = new ResizeObserver(() => {
         const w = stage.clientWidth, h = stage.clientHeight;
-        if (sw && Math.abs(w - sw) < 1 && Math.abs(h - sh) < 90) { sw = w; sh = h; return; }
+        const widthChanged = sw && Math.abs(w - sw) >= 1;
         sw = w; sh = h;
+        if (!widthChanged) return;                   // bars toggling / URL bar collapse: no re-layout
         clearTimeout(c.rt); c.rt = setTimeout(() => { if (cur === c && c.relayout) c.relayout(); }, 150);
       });
       c.ro.observe(stage);
     }
     if (book.format === 'pdf') await openPDF(buf, pr, onProgress, c);
-    else if (book.format === 'epub') await openEPUB(buf, pr.cfi, onProgress, c);
+    else if (book.format === 'epub') await openEPUB(buf, pr, onProgress, c);
     else if (book.format === 'docx') await openDOCX(buf, pr, onProgress, c);
     else await openText(buf, book.format, pr, onProgress, c);
     c.ready = true;                                  // from now on snapshot() may be saved (never before the saved position is restored)
